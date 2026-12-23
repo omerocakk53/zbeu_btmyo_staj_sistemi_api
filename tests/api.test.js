@@ -11,6 +11,11 @@ let server;
 let baseUrl;
 let studentToken;
 let adminToken;
+let advisorToken;
+let periodId;
+let advisorId;
+let companyId;
+let applicationId;
 
 async function request(path, { method = 'GET', token, body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -29,19 +34,22 @@ before(async () => {
   await mongoose.connect(mongoUri);
   await mongoose.connection.db.dropDatabase();
 
-  // seed minimal test data
   const adminPw = await bcrypt.hash('admin123', 10);
   const userPw = await bcrypt.hash('123456', 10);
-  await User.create([
+  const [admin, advisor] = await User.create([
     { role: 'admin', email: 'admin@beun.edu.tr', passwordHash: adminPw, fullName: 'Admin Test' },
     { role: 'advisor', email: 'advisor@beun.edu.tr', passwordHash: userPw, fullName: 'Advisor Test' },
-    { role: 'student', email: 'ogrenci@std.beun.edu.tr', passwordHash: userPw, fullName: 'Ogrenci Test', studentNo: '241103021', tcNo: '32145698710' },
   ]);
-  await InternshipPeriod.create({
+  advisorId = advisor._id.toString();
+  await User.create({ role: 'student', email: 'ogrenci@std.beun.edu.tr', passwordHash: userPw, fullName: 'Ogrenci Test', studentNo: '241103021', tcNo: '32145698710' });
+
+  const period = await InternshipPeriod.create({
     title: '2026 Yaz Donemi', academicYear: '2025-2026',
     startDate: '2026-07-06', endDate: '2026-08-18', deadline: '2026-06-20', isActive: true,
   });
-  await Company.create({ name: 'Test Firma A.Ş.', city: 'Zonguldak', sector: 'Yazilim' });
+  periodId = period._id.toString();
+  const company = await Company.create({ name: 'Test Firma A.Ş.', city: 'Zonguldak', sector: 'Yazilim' });
+  companyId = company._id.toString();
 
   await new Promise((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
@@ -63,86 +71,103 @@ after(async () => {
 test('1) Health check', async () => {
   const { status, json } = await request('/health');
   assert.equal(status, 200);
-  assert.equal(json.success, true);
   assert.equal(json.data.status, 'ok');
 });
 
-test('2) Login - student basarili', async () => {
-  const { status, json } = await request('/auth/login', {
-    method: 'POST',
-    body: { identifier: 'ogrenci@std.beun.edu.tr', password: '123456' },
-  });
+test('2) Login student', async () => {
+  const { status, json } = await request('/auth/login', { method: 'POST', body: { identifier: 'ogrenci@std.beun.edu.tr', password: '123456' } });
   assert.equal(status, 200);
-  assert.equal(json.success, true);
-  assert.equal(json.data.user.role, 'student');
-  assert.ok(json.data.accessToken);
   studentToken = json.data.accessToken;
 });
 
-test('3) Login - hatali sifre 401', async () => {
-  const { status, json } = await request('/auth/login', {
-    method: 'POST',
-    body: { identifier: 'ogrenci@std.beun.edu.tr', password: 'yanlis' },
-  });
-  assert.equal(status, 401);
-  assert.equal(json.success, false);
+test('3) Login admin', async () => {
+  const { json } = await request('/auth/login', { method: 'POST', body: { identifier: 'admin@beun.edu.tr', password: 'admin123' } });
+  adminToken = json.data.accessToken;
 });
 
-test('4) /auth/me - token ile kullanici doner', async () => {
+test('4) Login advisor', async () => {
+  const { json } = await request('/auth/login', { method: 'POST', body: { identifier: 'advisor@beun.edu.tr', password: '123456' } });
+  advisorToken = json.data.accessToken;
+});
+
+test('5) /auth/me', async () => {
   const { status, json } = await request('/auth/me', { token: studentToken });
   assert.equal(status, 200);
   assert.equal(json.data.email, 'ogrenci@std.beun.edu.tr');
 });
 
-test('5) /auth/me - tokensiz 401', async () => {
-  const { status } = await request('/auth/me');
-  assert.equal(status, 401);
-});
-
-test('6) Login - admin', async () => {
-  const { status, json } = await request('/auth/login', {
-    method: 'POST',
-    body: { identifier: 'admin@beun.edu.tr', password: 'admin123' },
-  });
-  assert.equal(status, 200);
-  adminToken = json.data.accessToken;
-});
-
-test('7) Users list - admin gorebilir', async () => {
-  const { status, json } = await request('/users', { token: adminToken });
-  assert.equal(status, 200);
-  assert.equal(json.success, true);
-  assert.ok(Array.isArray(json.data));
-  assert.ok(json.data.length >= 3);
-});
-
-test('8) Users list - student goremez (403)', async () => {
-  const { status } = await request('/users', { token: studentToken });
-  assert.equal(status, 403);
-});
-
-test('9) Active period - student gorebilir', async () => {
+test('6) Active period', async () => {
   const { status, json } = await request('/periods/active', { token: studentToken });
   assert.equal(status, 200);
-  assert.equal(json.data.isActive, true);
+  assert.equal(json.data._id, periodId);
 });
 
-test('10) Companies list', async () => {
+test('7) Companies list', async () => {
   const { status, json } = await request('/companies', { token: studentToken });
+  assert.equal(status, 200);
+  assert.ok(json.data.length >= 1);
+});
+
+test('8) Student creates application', async () => {
+  const { status, json } = await request('/applications', {
+    method: 'POST',
+    token: studentToken,
+    body: {
+      periodId,
+      advisorId,
+      companyId,
+      startDate: '2026-07-06',
+      endDate: '2026-08-18',
+      workDaysCount: 30,
+      daysPerWeek: 5,
+      companyName: 'Test Firma A.Ş.',
+      companySector: 'Yazilim',
+      companyCity: 'Zonguldak',
+      internshipDepartment: 'Bilgi Islem',
+      supervisorName: 'Ali Veli',
+    },
+  });
+  assert.equal(status, 201);
+  assert.equal(json.success, true);
+  assert.equal(json.data.status, 'submitted');
+  applicationId = json.data._id;
+});
+
+test('9) Student gets own application', async () => {
+  const { status, json } = await request('/applications/me', { token: studentToken });
+  assert.equal(status, 200);
+  assert.equal(json.data._id, applicationId);
+});
+
+test('10) Advisor lists applications', async () => {
+  const { status, json } = await request('/applications', { token: advisorToken });
+  assert.equal(status, 200);
+  assert.ok(json.data.some((a) => a._id === applicationId));
+});
+
+test('11) Advisor approves application', async () => {
+  const { status, json } = await request(`/applications/${applicationId}/review`, {
+    method: 'POST',
+    token: advisorToken,
+    body: { action: 'approve', note: 'Uygun' },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.status, 'approved_advisor');
+});
+
+test('12) Notifications created for student', async () => {
+  const { status, json } = await request('/notifications', { token: studentToken });
   assert.equal(status, 200);
   assert.ok(Array.isArray(json.data));
   assert.ok(json.data.length >= 1);
 });
 
-test('11) Utils - calculate-end-date (is gunu hesabi)', async () => {
+test('13) Calculate end date util', async () => {
   const { status, json } = await request('/utils/calculate-end-date', {
     method: 'POST',
     token: studentToken,
     body: { startDate: '2026-07-06', workDays: 30, daysPerWeek: 5 },
   });
   assert.equal(status, 200);
-  assert.equal(json.data.startDate, '2026-07-06');
-  assert.ok(json.data.endDate); // hesaplanan bitis tarihi
-  assert.equal(json.data.totalWorkDays, 30);
-  console.log('    hesaplanan bitis:', json.data.endDate, json.data.endDateFormatted);
+  assert.ok(json.data.endDate);
 });

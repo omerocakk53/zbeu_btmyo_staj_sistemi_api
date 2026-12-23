@@ -1,0 +1,204 @@
+import { Application } from '../models/Application.js';
+import { DailyLog } from '../models/DailyLog.js';
+import { InternshipPeriod } from '../models/InternshipPeriod.js';
+import { User } from '../models/User.js';
+import { AppError } from '../utils/AppError.js';
+import { APPLICATION_STATUS } from '../utils/constants.js';
+import { createNotification } from './notifications.service.js';
+
+const FINAL_STATUSES = ['completed_success', 'completed_fail', 'cancelled', 'rejected'];
+
+async function ensureAdvisor(advisorId) {
+  if (advisorId) {
+    const advisor = await User.findOne({ _id: advisorId, role: 'advisor' });
+    if (!advisor) throw new AppError('Danisman bulunamadi', 400, 'INVALID_ADVISOR');
+    return advisor._id;
+  }
+  const first = await User.findOne({ role: 'advisor' }).sort({ createdAt: 1 });
+  return first?._id;
+}
+
+async function ensurePeriod(periodId) {
+  if (periodId) {
+    const p = await InternshipPeriod.findById(periodId);
+    if (!p) throw new AppError('Donem bulunamadi', 400, 'INVALID_PERIOD');
+    return p._id;
+  }
+  const active = await InternshipPeriod.findOne({ isActive: true }).sort({ createdAt: -1 });
+  if (!active) throw new AppError('Aktif staj donemi bulunamadi', 400, 'NO_ACTIVE_PERIOD');
+  return active._id;
+}
+
+function mapFiles(files = {}) {
+  const out = {};
+  if (files.contractFile?.[0]) out.contractFile = files.contractFile[0].filename;
+  if (files.spasFile?.[0]) out.spasFile = files.spasFile[0].filename;
+  if (files.isgFile?.[0]) out.isgFile = files.isgFile[0].filename;
+  return out;
+}
+
+export async function getMyApplication(userId) {
+  const app = await Application.findOne({ userId })
+    .sort({ createdAt: -1 })
+    .populate('periodId', 'title academicYear startDate endDate deadline')
+    .populate('advisorId', 'fullName email');
+  return app;
+}
+
+export async function createOrUpdateApplication(userId, payload, files) {
+  const existing = await Application.findOne({ userId, status: { $nin: FINAL_STATUSES } }).sort({ createdAt: -1 });
+  const advisorId = await ensureAdvisor(payload.advisorId);
+  const periodId = await ensurePeriod(payload.periodId);
+  const fileData = mapFiles(files);
+
+  if (existing) {
+    Object.assign(existing, payload, fileData, {
+      advisorId,
+      periodId,
+      status: APPLICATION_STATUS.SUBMITTED,
+      statusNote: 'Basvuru guncellendi ve danisman onayina gonderildi.',
+      rejectionReason: null,
+      worksSaturday: Boolean(payload.worksSaturday || payload.daysPerWeek === 6),
+    });
+    await existing.save();
+
+    await createNotification({
+      userId: existing.advisorId,
+      title: 'Staj Basvurusu Guncellendi',
+      message: 'Bir ogrenci staj basvurusunu guncelledi ve onayiniza sundu.',
+      link: `/advisor/application/${existing._id}`,
+    });
+
+    return { application: existing, created: false };
+  }
+
+  const application = await Application.create({
+    ...payload,
+    ...fileData,
+    userId,
+    advisorId,
+    periodId,
+    status: APPLICATION_STATUS.SUBMITTED,
+    worksSaturday: Boolean(payload.worksSaturday || payload.daysPerWeek === 6),
+  });
+
+  // 30 gunluk bos defter olustur
+  const logs = Array.from({ length: 30 }, (_, i) => ({
+    applicationId: application._id,
+    dayNumber: i + 1,
+    logDate: '',
+    department: '',
+    workSummary: '',
+    learnings: '',
+  }));
+  await DailyLog.insertMany(logs);
+
+  await createNotification({
+    userId: application.advisorId,
+    title: 'Yeni Staj Basvurusu Geldi',
+    message: 'Yeni bir staj basvurusu onayiniza sunuldu.',
+    link: `/advisor/application/${application._id}`,
+  });
+
+  return { application, created: true };
+}
+
+export async function uploadApplicationFiles(userId, applicationId, files) {
+  const app = await Application.findOne({ _id: applicationId, userId });
+  if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
+
+  const fileData = mapFiles(files);
+  if (Object.keys(fileData).length === 0) {
+    throw new AppError('Gecerli bir dosya yukleyiniz', 400, 'NO_FILE');
+  }
+
+  Object.assign(app, fileData);
+
+  if (app.status === APPLICATION_STATUS.REVISION_REQUESTED) {
+    app.status = APPLICATION_STATUS.SUBMITTED;
+    app.statusNote = 'Ogrenci eksik evraklari tamamlayip tekrar gonderdi.';
+    await createNotification({
+      userId: app.advisorId,
+      title: 'Eksik Evrak Tamamlandi',
+      message: 'Ogrenci duzeltilen staj belgelerini yukledi.',
+      link: `/advisor/application/${app._id}`,
+    });
+  }
+
+  await app.save();
+  return app;
+}
+
+export async function listApplications({ status, q }, requester) {
+  const filter = {};
+  if (status && status !== 'all') filter.status = status;
+
+  // advisor goruntulemesi icin su an tum basvurular (mevcut sistem davranisi)
+  // ileride advisorId filtresi eklenebilir
+  let apps = await Application.find(filter)
+    .sort({ createdAt: -1 })
+    .populate('userId', 'fullName studentNo program tcNo phone email')
+    .populate('advisorId', 'fullName');
+
+  if (q) {
+    const qq = q.toLowerCase();
+    apps = apps.filter((a) => {
+      const u = a.userId || {};
+      return [u.fullName, u.studentNo, u.tcNo, a.companyName]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(qq));
+    });
+  }
+  return apps;
+}
+
+export async function getApplicationById(id, requester) {
+  const app = await Application.findById(id)
+    .populate('userId', 'fullName studentNo tcNo email phone program classYear address city district birthDate birthPlace')
+    .populate('advisorId', 'fullName email program')
+    .populate('periodId', 'title academicYear startDate endDate deadline');
+  if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
+
+  const isOwner = app.userId?._id?.toString() === requester.id;
+  const isStaff = ['advisor', 'admin'].includes(requester.role);
+  if (!isOwner && !isStaff) throw new AppError('Bu basvuruya erisim yetkiniz yok', 403, 'FORBIDDEN');
+  return app;
+}
+
+export async function reviewApplication(id, { action, note }) {
+  const app = await Application.findById(id);
+  if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
+
+  if (action === 'approve') {
+    app.status = APPLICATION_STATUS.APPROVED_ADVISOR;
+    app.statusNote = 'Bolum Staj Danismani tarafindan onaylandi. SGK Islemleri icin Mudurluge iletildi.';
+    await createNotification({
+      userId: app.userId,
+      title: 'Staj Basvurunuz Danisman Tarafindan Onaylandi!',
+      message: 'Basvurunuz onaylandi. Simdi Mudurluk SGK ise giris bildirgesini hazirlayacaktir.',
+      link: '/student/application',
+    });
+  } else if (action === 'return') {
+    app.status = APPLICATION_STATUS.REVISION_REQUESTED;
+    app.statusNote = note || 'Belgelerinizde eksiklikler tespit edilmistir. Lutfen duzeltip tekrar yukleyiniz.';
+    await createNotification({
+      userId: app.userId,
+      title: 'Staj Basvurunuz Iade Edildi (Duzeltme Gerekli)',
+      message: `Danismaniniz basvurunuzu iade etti: ${app.statusNote}`,
+      link: '/student/application',
+    });
+  } else if (action === 'reject') {
+    app.status = APPLICATION_STATUS.REJECTED;
+    app.rejectionReason = note || 'Staj yeri veya kosullari yuksekokulumuz staj yonergesine uygun bulunmamistir.';
+    app.statusNote = 'Staj basvurusu uygun bulunmayarak reddedilmistir.';
+    await createNotification({
+      userId: app.userId,
+      title: 'Staj Basvurunuz Reddedildi',
+      message: `Gerekce: ${app.rejectionReason}`,
+      link: '/student/application',
+    });
+  }
+
+  await app.save();
+  return app;
+}
