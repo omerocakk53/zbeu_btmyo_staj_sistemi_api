@@ -32,3 +32,15 @@ export const reviewApplication = asyncHandler(async (req, res) => {
   const app = await applicationsService.reviewApplication(req.params.id, req.body);
   return ok(res, app);
 });
+
+
+export const getDashboardStats = asyncHandler(async (req, res) => {
+  return ok(res, await applicationsService.getDashboardStats(req.user.role));
+});
+
+export const exportApplicationsCsv = asyncHandler(async (_req, res) => {
+  const csv = await applicationsService.exportApplicationsCsv();
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="zbeu_btmyo_staj_listesi.csv"');
+  return res.status(200).send('\uFEFF' + csv);
+});

@@ -201,3 +201,56 @@ test('17) Diary - advisor pending list includes submitted diary', async () => {
   assert.equal(status, 200);
   assert.ok(json.data.some((a) => a._id === applicationId));
 });
+
+let requestId;
+test('18) Request - student creates extension request', async () => {
+  const { status, json } = await request('/requests', {
+    method: 'POST',
+    token: studentToken,
+    body: { applicationId, requestType: 'extension', title: '3 Gun Uzatma', reason: 'Proje uzadi', additionalDays: 3 },
+  });
+  assert.equal(status, 201);
+  assert.equal(json.data.status, 'pending');
+  requestId = json.data._id;
+});
+
+test('19) Request - advisor approves and application workDaysCount increases', async () => {
+  const { status, json } = await request(`/requests/${requestId}/review`, {
+    method: 'POST', token: advisorToken, body: { action: 'approve', responseNote: 'Uygun' },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.status, 'approved');
+  const app = await request(`/applications/${applicationId}`, { token: advisorToken });
+  assert.equal(app.json.data.workDaysCount, 33);
+});
+
+test('20) Request - student lists own requests', async () => {
+  const { status, json } = await request('/requests/me', { token: studentToken });
+  assert.equal(status, 200);
+  assert.ok(json.data.length >= 1);
+});
+
+test('21) SGK - admin lists sgk applications', async () => {
+  const { status, json } = await request('/sgk/applications', { token: adminToken });
+  assert.equal(status, 200);
+  assert.ok(Array.isArray(json.data));
+});
+
+test('22) Evaluation - advisor upserts evaluation and completes application', async () => {
+  const { status, json } = await request(`/evaluations/application/${applicationId}`, {
+    method: 'POST',
+    token: advisorToken,
+    body: {
+      commissionQ1: true, commissionQ2: true, commissionQ3: true, commissionQ4: true,
+      gradeInterest: 90, gradeAttendance: 100, gradeLearning: 90, gradeResponsibility: 90,
+      gradeEfficiency: 90, gradeDiscipline: 95, gradeTimeMgmt: 90, gradeProblemSolving: 85,
+      gradeCommunication: 95, gradeRules: 100, gradeTeamwork: 95, gradeImprovement: 90, gradeIdeas: 85,
+      gradeInWords: 'Doksan Iki', workplaceFeedback: 'Basarili', commissionDecision: 'success', interviewScore: 92
+    },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.commissionDecision, 'success');
+  assert.ok(json.data.totalGrade > 0);
+  const app = await request(`/applications/${applicationId}`, { token: advisorToken });
+  assert.equal(app.json.data.status, 'completed_success');
+});

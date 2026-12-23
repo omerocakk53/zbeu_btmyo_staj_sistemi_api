@@ -30,6 +30,8 @@ router.post('/', requireRole('student'), applyUpload, validate(createApplication
 router.post('/:id/files', requireRole('student'), validate(applicationIdSchema), extraUpload, applicationsController.uploadFiles);
 
 router.get('/', requireRole('advisor', 'admin'), validate(listApplicationsSchema), applicationsController.listApplications);
+router.get('/stats/dashboard', requireRole('advisor', 'admin'), applicationsController.getDashboardStats);
+router.get('/export/csv', requireRole('admin'), applicationsController.exportApplicationsCsv);
 router.get('/:id', requireRole('student', 'advisor', 'admin'), validate(applicationIdSchema), applicationsController.getApplicationById);
 router.post('/:id/review', requireRole('advisor'), validate(reviewApplicationSchema), applicationsController.reviewApplication);
 

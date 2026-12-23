@@ -202,3 +202,28 @@ export async function reviewApplication(id, { action, note }) {
   await app.save();
   return app;
 }
+
+
+export async function getDashboardStats(role) {
+  const totalStudents = await User.countDocuments({ role: 'student' });
+  const totalApplications = await Application.countDocuments();
+  const sgkPendingCount = await Application.countDocuments({ status: 'approved_advisor' });
+  const ongoingCount = await Application.countDocuments({ status: 'ongoing' });
+  const completedCount = await Application.countDocuments({ status: 'completed_success' });
+  const pendingAppsCount = await Application.countDocuments({ status: 'submitted' });
+  const pendingDiariesCount = await Application.countDocuments({ status: 'diary_submitted' });
+  const byStatus = await Application.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]);
+  return { totalStudents, totalApplications, sgkPendingCount, ongoingCount, completedCount, pendingAppsCount, pendingDiariesCount, byStatus };
+}
+
+export async function exportApplicationsCsv() {
+  const apps = await Application.find().sort({ createdAt: -1 }).populate('userId', 'studentNo tcNo fullName program');
+  const header = ['Ogrenci No','TC Kimlik No','Ad Soyad','Bolum / Program','Staj Yeri (Firma)','Staj Departmani','Baslangic Tarihi','Bitis Tarihi','Is Gunu Sayisi','Haftalik Gun','Staj Durumu','SGK Belge No','SGK Giris Tarihi'];
+  const rows = apps.map((a) => [
+    a.userId?.studentNo || '', a.userId?.tcNo || '', a.userId?.fullName || '', a.userId?.program || '',
+    a.companyName || '', a.internshipDepartment || '', a.startDate || '', a.endDate || '',
+    a.workDaysCount ?? '', a.daysPerWeek ?? '', a.status || '', a.sgkEntryNo || '-', a.sgkEntryDate || '-'
+  ]);
+  const escape = (v) => `"${String(v ?? '').replace(/"/g,'""')}"`;
+  return [header, ...rows].map((r) => r.map(escape).join(';')).join('\n');
+}
