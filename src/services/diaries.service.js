@@ -2,7 +2,6 @@ import { DailyLog } from '../models/DailyLog.js';
 import { Application } from '../models/Application.js';
 import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
-import { createNotification } from './notifications.service.js';
 
 async function ensureLogs(applicationId) {
   const count = await DailyLog.countDocuments({ applicationId });

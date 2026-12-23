@@ -6,6 +6,9 @@ import app from '../src/app.js';
 import { User } from '../src/models/User.js';
 import { InternshipPeriod } from '../src/models/InternshipPeriod.js';
 import { Company } from '../src/models/Company.js';
+import { Application } from '../src/models/Application.js';
+import { ApplicationDocument } from '../src/models/ApplicationDocument.js';
+import { EmailOutbox } from '../src/models/EmailOutbox.js';
 
 let server;
 let baseUrl;
@@ -25,6 +28,18 @@ async function request(path, { method = 'GET', token, body } = {}) {
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
+  const json = await res.json().catch(() => null);
+  return { status: res.status, json };
+}
+
+
+async function upload(path, { token, fields = {}, fileField, fileBuffer, fileName = 'belge.pdf', mime = 'application/pdf', method = 'POST' } = {}) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  if (fileField) fd.append(fileField, new Blob([fileBuffer], { type: mime }), fileName);
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${path}`, { method, headers, body: fd });
   const json = await res.json().catch(() => null);
   return { status: res.status, json };
 }
@@ -363,4 +378,150 @@ test('28) Applications export CSV (admin)', async () => {
   assert.equal(buf[0], 0xEF);
   assert.equal(buf[1], 0xBB);
   assert.equal(buf[2], 0xBF); // UTF-8 BOM
+});
+
+
+// ---- Belge akisi (admin sablon + imzali PDF + sirali onay + isyeri degerlendirme) ----
+const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+let employerToken;
+
+test('31) Document templates - admin uploads a template', async () => {
+  const { status, json } = await upload('/document-templates', {
+    token: adminToken,
+    fields: { code: 'staj_basvuru_formu' },
+    fileField: 'file',
+    fileBuffer: samplePdf,
+    fileName: 'staj-basvuru.pdf',
+  });
+  assert.equal(status, 201);
+  assert.equal(json.data.code, 'staj_basvuru_formu');
+});
+
+test('32) Document steps - template visible to student', async () => {
+  const { status, json } = await request('/document-templates/steps', { token: studentToken });
+  assert.equal(status, 200);
+  const step1 = json.data.find((s) => s.code === 'staj_basvuru_formu');
+  assert.equal(step1.hasTemplate, true);
+  assert.ok(step1.template.id);
+});
+
+test('33) Application documents - step 2 is locked before step 1', async () => {
+  const res = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'imzali.pdf',
+  });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.error.code, 'STEP_LOCKED');
+});
+
+test('34) Application documents - student uploads signed PDF for step 1', async () => {
+  const res = await upload(`/application-documents/${applicationId}/staj_basvuru_formu/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'imzali.pdf',
+  });
+  assert.equal(res.status, 200);
+  const step1 = res.json.data.steps.find((s) => s.code === 'staj_basvuru_formu');
+  assert.equal(step1.status, 'signed_uploaded');
+  assert.equal(res.json.data.nextCode, 'staj_basvuru_formu');
+});
+
+test('35) Application documents - advisor approves step 1', async () => {
+  const { status, json } = await request(`/application-documents/${applicationId}/staj_basvuru_formu/approve`, {
+    method: 'POST', token: advisorToken, body: { note: 'Uygun' },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.steps.find((s) => s.code === 'staj_basvuru_formu').status, 'approved');
+  assert.equal(json.data.nextCode, 'sgk_giris_belgesi');
+});
+
+test('36) Application documents - SGK step upload and approval', async () => {
+  const up = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'sgk.pdf',
+  });
+  assert.equal(up.status, 200);
+  // danisman SGK adimini onaylayamaz
+  const forbidden = await request(`/application-documents/${applicationId}/sgk_giris_belgesi/approve`, {
+    method: 'POST', token: advisorToken, body: {},
+  });
+  assert.equal(forbidden.status, 403);
+  const ok = await request(`/application-documents/${applicationId}/sgk_giris_belgesi/approve`, {
+    method: 'POST', token: adminToken, body: {},
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.data.nextCode, 'staj_defteri');
+});
+
+test('37) Application documents - diary approval triggers employer evaluation email', async () => {
+  await Application.updateOne({ _id: applicationId }, { $set: { supervisorEmail: 'isyeri@test.com', supervisorName: 'Isyeri Yetkilisi' } });
+  const up = await upload(`/application-documents/${applicationId}/staj_defteri/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'defter.pdf',
+  });
+  assert.equal(up.status, 200);
+  const ap = await request(`/application-documents/${applicationId}/staj_defteri/approve`, {
+    method: 'POST', token: advisorToken, body: {},
+  });
+  assert.equal(ap.status, 200);
+  assert.equal(ap.json.data.nextCode, 'isyeri_degerlendirme_formu');
+
+  const doc = await ApplicationDocument.findOne({ applicationId, code: 'isyeri_degerlendirme_formu' });
+  assert.ok(doc.employerEmailSentAt);
+  employerToken = doc.employerToken;
+  const mail = await EmailOutbox.findOne({ applicationId, documentCode: 'isyeri_degerlendirme_formu' });
+  assert.ok(mail);
+  assert.ok(mail.link.includes(employerToken));
+});
+
+test('38) Employer evaluation - public token page and signed upload', async () => {
+  const info = await request(`/public/employer-evaluation/${employerToken}`);
+  assert.equal(info.status, 200);
+  assert.equal(info.json.data.studentName, 'Ogrenci Test');
+
+  const up = await upload(`/public/employer-evaluation/${employerToken}/upload`, {
+    fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'isyeri-degerlendirme.pdf',
+  });
+  assert.equal(up.status, 200);
+  assert.equal(up.json.data.status, 'signed_uploaded');
+
+  const bad = await request('/public/employer-evaluation/gecersiz-token-123456');
+  assert.equal(bad.status, 404);
+});
+
+test('39) Application documents - remaining approvals and final decision', async () => {
+  const ap4 = await request(`/application-documents/${applicationId}/isyeri_degerlendirme_formu/approve`, {
+    method: 'POST', token: advisorToken, body: {},
+  });
+  assert.equal(ap4.status, 200);
+  assert.equal(ap4.json.data.nextCode, 'staj_dosyalari_teslim_tutanagi');
+
+  const up5 = await upload(`/application-documents/${applicationId}/staj_dosyalari_teslim_tutanagi/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'tutanak.pdf',
+  });
+  assert.equal(up5.status, 200);
+
+  // final decision before step 5 approval should fail
+  const early = await request(`/application-documents/${applicationId}/final-decision`, {
+    method: 'POST', token: advisorToken, body: { decision: 'success' },
+  });
+  assert.equal(early.status, 400);
+
+  const ap5 = await request(`/application-documents/${applicationId}/staj_dosyalari_teslim_tutanagi/approve`, {
+    method: 'POST', token: advisorToken, body: {},
+  });
+  assert.equal(ap5.status, 200);
+  assert.equal(ap5.json.data.nextCode, 'final_decision');
+
+  const fin = await request(`/application-documents/${applicationId}/final-decision`, {
+    method: 'POST', token: advisorToken, body: { decision: 'success', note: 'Tebrikler' },
+  });
+  assert.equal(fin.status, 200);
+  assert.equal(fin.json.data.application.status, 'completed_success');
+});
+
+test('40) Application documents - signed file download requires access', async () => {
+  const res = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_defteri/file`, {
+    headers: { Authorization: `Bearer ${advisorToken}` },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+
+  const anon = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_defteri/file`);
+  assert.equal(anon.status, 401);
 });

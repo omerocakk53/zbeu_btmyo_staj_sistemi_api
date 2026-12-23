@@ -1,5 +1,10 @@
 import bcrypt from 'bcrypt';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { connectDB, disconnectDB } from './mongoose.js';
+import { DocumentTemplate } from '../models/DocumentTemplate.js';
+import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { InternshipPeriod } from '../models/InternshipPeriod.js';
 import { Company } from '../models/Company.js';
@@ -10,8 +15,77 @@ import { Request } from '../models/Request.js';
 import { Notification } from '../models/Notification.js';
 import { Announcement } from '../models/Announcement.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+async function seedDocumentTemplates(adminId) {
+  const srcDir = path.join(__dirname, 'seed-templates');
+  const destDir = path.resolve(env.uploadDir, 'templates');
+  fs.mkdirSync(destDir, { recursive: true });
+
+  const defs = [
+    {
+      code: 'staj_basvuru_formu',
+      step: 1,
+      title: 'İş Yeri Zorunlu Staj Sözleşmesi / Başvuru Formu',
+      originalName: 'stajbasvuruformuvestajsozlesmesi2.pdf',
+      mimeType: 'application/pdf',
+    },
+    {
+      code: 'staj_defteri',
+      step: 3,
+      title: 'Staj Defteri',
+      originalName: 'staj-defteri.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    },
+    {
+      code: 'staj_dosyalari_teslim_tutanagi',
+      step: 5,
+      title: 'Staj Dosyaları Teslim Tutanağı',
+      originalName: 'stajdosyalariteslimtutanagi.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    },
+  ];
+
+  for (const def of defs) {
+    const src = path.join(srcDir, def.originalName);
+    if (!fs.existsSync(src)) continue;
+    const ext = path.extname(def.originalName).toLowerCase();
+    const storedName = `templates_seed_${def.code}${ext}`;
+    const dest = path.join(destDir, storedName);
+    fs.copyFileSync(src, dest);
+    const size = fs.statSync(dest).size;
+
+    const existing = await DocumentTemplate.findOne({ code: def.code });
+    if (existing) {
+      existing.fileName = storedName;
+      existing.originalName = def.originalName;
+      existing.mimeType = def.mimeType;
+      existing.size = size;
+      existing.isActive = true;
+      existing.uploadedBy = adminId;
+      await existing.save();
+    } else {
+      await DocumentTemplate.create({
+        code: def.code,
+        step: def.step,
+        title: def.title,
+        fileName: storedName,
+        originalName: def.originalName,
+        mimeType: def.mimeType,
+        size,
+        version: 1,
+        isActive: true,
+        uploadedBy: adminId,
+      });
+    }
+  }
+  console.log('[seed] Belge sablonlari yuklendi (admin yuklemis gibi).');
+}
+
 async function seed() {
   await connectDB();
+  const existingAdmin = await User.findOne({ role: 'admin' }).select('_id');
+  await seedDocumentTemplates(existingAdmin?._id);
   const existing = await User.countDocuments();
   if (existing > 0) {
     console.log('[seed] Veriler zaten mevcut, atlandi.');

@@ -1,0 +1,30 @@
+import { Router } from 'express';
+import { authenticate } from '../middlewares/auth.js';
+import { requireRole } from '../middlewares/requireRole.js';
+import { validate } from '../middlewares/validate.js';
+import { createSignedPdfUploader } from '../config/upload.js';
+import {
+  applicationIdParamSchema,
+  applicationStepParamSchema,
+  noteBodySchema,
+  finalDecisionSchema,
+  queueQuerySchema,
+} from '../validators/document.schema.js';
+import * as controller from '../controllers/applicationDocuments.controller.js';
+
+const router = Router();
+router.use(authenticate);
+
+const upload = createSignedPdfUploader('signed', [{ name: 'signedFile', maxCount: 1 }]);
+const ALL = requireRole('student', 'advisor', 'admin', 'universitesgksorumlusu');
+
+router.get('/queue', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(queueQuerySchema), controller.listQueue);
+router.get('/:applicationId', ALL, validate(applicationIdParamSchema), controller.getFlow);
+router.get('/:applicationId/:code/file', ALL, validate(applicationStepParamSchema), controller.getSignedFile);
+router.post('/:applicationId/:code/upload-signed', requireRole('student'), upload, validate(applicationStepParamSchema), controller.uploadSigned);
+router.post('/:applicationId/:code/approve', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.approve);
+router.post('/:applicationId/:code/revision', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.revision);
+router.post('/:applicationId/final-decision', requireRole('advisor', 'admin'), validate(finalDecisionSchema), controller.finalDecision);
+router.post('/:applicationId/send-employer-evaluation', requireRole('advisor', 'admin'), validate(applicationIdParamSchema), controller.sendEmployerEvaluation);
+
+export default router;
