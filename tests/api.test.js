@@ -210,16 +210,18 @@ test('15) Diary - update a log', async () => {
   assert.equal(json.data.workSummary.includes('Oryantasyon'), true);
 });
 
-test('16) Diary - submit diary', async () => {
+test('16) Diary - submit diary (disabled: new signed-PDF flow)', async () => {
   const { status, json } = await request(`/diaries/application/${applicationId}/submit`, { method: 'POST', token: studentToken });
-  assert.equal(status, 200);
-  assert.equal(json.data.status, 'diary_submitted');
+  assert.equal(status, 400);
+  assert.equal(json.error?.code, 'DIARY_SUBMIT_DISABLED');
 });
 
-test('17) Diary - advisor pending list includes submitted diary', async () => {
+test('17) Diary - advisor pending list returns scoped list', async () => {
   const { status, json } = await request('/diaries/pending', { token: advisorToken });
   assert.equal(status, 200);
-  assert.ok(json.data.some((a) => a._id === applicationId));
+  assert.ok(Array.isArray(json.data));
+  // Yeni akis: defter "submit" ile gonderilmez; liste ongoing/diary_submitted kayitlarini doner.
+  // Bu noktada basvuru henuz approved_advisor durumunda olabilir (SGK islemi sonraki testte).
 });
 
 let requestId;

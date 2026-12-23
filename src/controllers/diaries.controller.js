@@ -6,4 +6,4 @@ export const getMyDiary = asyncHandler(async (req, res) => ok(res, await diaries
 export const getDiaryByApplication = asyncHandler(async (req, res) => ok(res, await diariesService.getDiaryByApplication(req.params.applicationId, req.user)));
 export const updateLog = asyncHandler(async (req, res) => ok(res, await diariesService.updateLog(req.params.id, req.user.id, req.body)));
 export const submitDiary = asyncHandler(async (req, res) => ok(res, await diariesService.submitDiary(req.params.applicationId, req.user.id)));
-export const listPendingDiaries = asyncHandler(async (_req, res) => ok(res, await diariesService.listPendingDiaries()));
+export const listPendingDiaries = asyncHandler(async (req, res) => ok(res, await diariesService.listPendingDiaries(req.user)));

@@ -16,7 +16,7 @@ const userSchema = new mongoose.Schema(
     fatherName: { type: String },
     motherName: { type: String },
     department: { type: String, default: 'Bilişim Teknolojileri Meslek Yüksekokulu' },
-    program: { type: String, enum: ['Büyük Veri Analisti', 'Arka Yüz Yazılım Geliştirme ', 'Oyun Geliştirme Ve Programlama'] },
+    program: { type: String, enum: ['Büyük Veri Analistliği', 'Arka Yüz Yazılım Geliştirme', 'Oyun Geliştirme Ve Programlama'] },
     classYear: { type: Number, default: 2 },
     address: { type: String },
     city: { type: String, default: 'Zonguldak' },

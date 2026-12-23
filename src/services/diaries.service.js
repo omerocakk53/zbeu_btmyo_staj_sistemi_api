@@ -1,7 +1,7 @@
 import { DailyLog } from '../models/DailyLog.js';
 import { Application } from '../models/Application.js';
+import { User } from '../models/User.js';
 import { AppError } from '../utils/AppError.js';
-import { APPLICATION_STATUS } from '../utils/constants.js';
 import { createNotification } from './notifications.service.js';
 
 async function ensureLogs(applicationId) {
@@ -20,6 +20,16 @@ async function getOwnedApplication(applicationId, userId) {
   return app;
 }
 
+async function assertAdvisorCanAccessStudent(requester, studentId) {
+  if (!requester || requester.role !== 'advisor') return;
+  const advisor = await User.findById(requester.id).select('programCode');
+  if (!advisor?.programCode) return; // geri uyumluluk
+  const student = await User.findById(studentId).select('programCode');
+  if (!student?.programCode || student.programCode !== advisor.programCode) {
+    throw new AppError('Bu ogrenciye ait deftere erisim yetkiniz yok', 403, 'FORBIDDEN');
+  }
+}
+
 export async function getMyDiary(userId) {
   const app = await Application.findOne({
     userId,
@@ -34,12 +44,17 @@ export async function getMyDiary(userId) {
 }
 
 export async function getDiaryByApplication(applicationId, requester) {
-  const app = await Application.findById(applicationId).populate('userId', 'fullName studentNo program');
+  const app = await Application.findById(applicationId).populate('userId', 'fullName studentNo program programCode');
   if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
 
   const isOwner = app.userId?._id?.toString() === requester.id;
-  const isStaff = ['advisor', 'admin'].includes(requester.role);
-  if (!isOwner && !isStaff) throw new AppError('Erisim yetkiniz yok', 403, 'FORBIDDEN');
+  const isAdmin = requester.role === 'admin';
+  if (requester.role === 'advisor') {
+    await assertAdvisorCanAccessStudent(requester, app.userId?._id || app.userId);
+  }
+  if (!isOwner && !isAdmin && requester.role !== 'advisor') {
+    throw new AppError('Erisim yetkiniz yok', 403, 'FORBIDDEN');
+  }
 
   await ensureLogs(app._id);
   const logs = await DailyLog.find({ applicationId: app._id }).sort({ dayNumber: 1 });
@@ -56,29 +71,29 @@ export async function updateLog(logId, userId, payload) {
   return log;
 }
 
-export async function submitDiary(applicationId, userId) {
-  const app = await getOwnedApplication(applicationId, userId);
-
-  app.status = APPLICATION_STATUS.DIARY_SUBMITTED;
-  app.statusNote = 'Staj tamamlandi ve staj defteri danisman incelemesine teslim edildi.';
-  await app.save();
-
-  await createNotification({
-    userId: app.advisorId,
-    title: 'Staj Defteri Teslim Edildi',
-    message: 'Bir ogrenci 30 gunluk staj defterini teslim etti. Degerlendirme yapabilirsiniz.',
-    link: `/advisor/evaluate/${app._id}`,
-  });
-
-  return app;
+export async function submitDiary() {
+  // Yeni akis: ogrenci defteri dijital taslak olarak doldurur, yazdirir, islak imzalar,
+  // taranmis imzali PDF'i yukler. "Sisteme gonder" adimi kaldirildi.
+  throw new AppError(
+    'Staj defteri artik sistemden gonderilmiyor. Defteri dijital doldurun, ciktisini alip islak imzalattiktan sonra imzali PDF olarak yukleyin.',
+    400,
+    'DIARY_SUBMIT_DISABLED'
+  );
 }
 
-export async function listPendingDiaries() {
-  const apps = await Application.find({
-    status: { $in: ['ongoing', 'diary_submitted', 'completed_success', 'completed_fail'] },
-  })
+export async function listPendingDiaries(requester) {
+  const filter = { status: { $in: ['ongoing', 'diary_submitted', 'completed_success', 'completed_fail'] } };
+
+  let apps = await Application.find(filter)
     .sort({ updatedAt: -1 })
-    .populate('userId', 'fullName studentNo program');
+    .populate('userId', 'fullName studentNo program programCode');
+
+  if (requester?.role === 'advisor') {
+    const advisor = await User.findById(requester.id).select('programCode');
+    if (advisor?.programCode) {
+      apps = apps.filter((a) => a.userId?.programCode === advisor.programCode);
+    }
+  }
 
   // filledDaysCount ekle
   const results = [];
