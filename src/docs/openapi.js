@@ -125,5 +125,15 @@ export const openapiSpec = {
     '/documents/unemployment/{applicationId}': { get: { tags: ['Documents'], summary: 'Issizlik fonu formu verisi', parameters: [{ name: 'applicationId', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Veri') } } },
     '/utils/calculate-end-date': { post: { tags: ['Utils'], summary: '30 is gunu bitis tarihi hesapla (backend)', requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/WorkingDaysBody' } } } }, responses: { 200: jsonResp('Hesaplanan tarih') } } },
     '/files/{storedName}': { get: { tags: ['Utils'], summary: 'Yuklu dosya indir (DB referans + yetki kontrolu)', parameters: [{ name: 'storedName', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Dosya' }, 403: jsonResp('Yetki yok') } } },
+    '/announcements': {
+      get: { tags: ['Utils'], summary: 'Yayinlanmis staj duyuru/haberleri (ana sayfa, herkese acik)', parameters: [{ name: 'category', in: 'query', schema: { type: 'string', enum: ['duyuru','haber','bilgilendirme','yonetmelik'] } }, { name: 'limit', in: 'query', schema: { type: 'integer' } }], responses: { 200: jsonResp('Duyuru listesi') } },
+      post: { tags: ['Utils'], summary: 'Duyuru ekle (admin)', responses: { 201: jsonResp('Duyuru') } },
+    },
+    '/announcements/admin/all': { get: { tags: ['Utils'], summary: 'Tum duyurular (admin)', responses: { 200: jsonResp('Liste') } } },
+    '/announcements/{id}': {
+      get: { tags: ['Utils'], summary: 'Duyuru detayi', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Duyuru') } },
+      patch: { tags: ['Utils'], summary: 'Duyuru guncelle (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Duyuru') } },
+      delete: { tags: ['Utils'], summary: 'Duyuru sil (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Silindi') } },
+    },
   },
 };

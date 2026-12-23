@@ -13,6 +13,7 @@ import evaluationsRoutes from './evaluations.routes.js';
 import documentsRoutes from './documents.routes.js';
 import filesRoutes from './files.routes.js';
 import utilsRoutes from './utils.routes.js';
+import announcementsRoutes from './announcements.routes.js';
 import { openapiSpec } from '../docs/openapi.js';
 
 const router = Router();
@@ -36,5 +37,6 @@ router.use('/notifications', notificationsRoutes);
 router.use('/documents', documentsRoutes);
 router.use('/files', filesRoutes);
 router.use('/utils', utilsRoutes);
+router.use('/announcements', announcementsRoutes);
 
 export default router;

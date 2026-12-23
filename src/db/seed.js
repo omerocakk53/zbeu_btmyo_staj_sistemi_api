@@ -8,6 +8,7 @@ import { DailyLog } from '../models/DailyLog.js';
 import { Evaluation } from '../models/Evaluation.js';
 import { Request } from '../models/Request.js';
 import { Notification } from '../models/Notification.js';
+import { Announcement } from '../models/Announcement.js';
 
 async function seed() {
   await connectDB();
@@ -83,6 +84,30 @@ async function seed() {
     { userId: s1._id, title: 'SGK Giriş Bildirgeniz Hazırlandı', message: 'SGK işe giriş bildirgeniz onaylanmıştır.', link: '/student/application' },
     { userId: advisor._id, title: 'Yeni Staj Başvurusu Alındı', message: 'Zeynep Kaya ASELSAN stajı için onay bekliyor.', link: '/advisor/applications' },
     { userId: admin._id, title: 'SGK Giriş İşlemi Bekleyen Başvurular', message: 'Onaylanan staj başvuruları için SGK işlemi bekleniyor.', link: '/admin/sgk' },
+  ]);
+
+  await Announcement.create([
+    {
+      title: '2026 Yaz Dönemi Zorunlu Staj Başvuruları Başladı',
+      summary: 'Bilişim Teknolojileri Meslek Yüksekokulu 2026 yaz dönemi zorunlu staj başvuruları staj portalı üzerinden alınmaktadır. Başvuru ve evrak yükleme süresi 20 Haziran 2026 tarihinde sona erer.',
+      body: 'Öğrencilerimiz staj başvuru formunu, staj kabul/sozleşme belgelerini ve SGK bilgilendirmelerini portal üzerinden danışmanlarına iletebilirler. Evrakların eksiksiz yüklenmesi onay sürecini hızlandırır.',
+      category: 'duyuru', documentNo: 'BTMYO-STJ-2026/01', isPinned: true, createdBy: admin._id,
+      publishedAt: new Date('2026-06-01'),
+    },
+    {
+      title: 'Staj Defteri Teslim ve Değerlendirme Takvimi',
+      summary: '30 iş gününü tamamlayan öğrencilerimizin günlük staj defterlerini teslim etmeleri ve danışman değerlendirmelerini tamamlamaları gerekmektedir.',
+      body: 'Staj defterleri 30 iş günü boyunca her gün kayıt altına alınır. Defter tesliminden sonra danışman değerlendirmesi yapılır ve staj komisyonu kararı öğrenciye bildirilir.',
+      category: 'bilgilendirme', documentNo: 'BTMYO-STJ-2026/02', createdBy: admin._id,
+      publishedAt: new Date('2026-06-08'),
+    },
+    {
+      title: '3308 Sayılı Kanun Kapsamında İşsizlik Fonu Katkısı Bildirimi',
+      summary: 'Staj yapan öğrencilerimiz için işsizlik fonu katkısı formu ve ücret dekontu beyanı portal üzerinden yapılabilmektedir.',
+      body: 'İşveren tarafından ödenen ücrete ilişkin dekont ve beyan formu öğrenci panelindeki İşsizlik Fonu bölümünden danışman onayına sunulur.',
+      category: 'yonetmelik', documentNo: 'BTMYO-STJ-2026/03', createdBy: advisor._id,
+      publishedAt: new Date('2026-06-12'),
+    },
   ]);
 
   console.log('[seed] Demo veriler olusturuldu.');

@@ -302,6 +302,23 @@ test('27) Notifications - unread-count and read-all', async () => {
   assert.equal(after.json.data.count, 0);
 });
 
+test('29) Announcements - public list, admin create and pin ordering', async () => {
+  const pub = await request('/announcements');
+  assert.equal(pub.status, 200);
+  assert.ok(Array.isArray(pub.json.data));
+
+  const created = await request('/announcements', {
+    method: 'POST', token: adminToken,
+    body: { title: 'Yeni Staj Duyurusu', summary: 'Portal uzerinden yapilacak yeni duyuru aciklamasi.', isPinned: true, category: 'haber' },
+  });
+  assert.equal(created.status, 201);
+
+  const list = await request('/announcements');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.data[0].isPinned, true);
+  assert.equal(list.json.data[0].title, 'Yeni Staj Duyurusu');
+});
+
 test('28) Applications export CSV (admin)', async () => {
   const res = await fetch(`${baseUrl}/applications/export/csv`, {
     headers: { Authorization: `Bearer ${adminToken}` },
