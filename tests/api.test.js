@@ -25,8 +25,24 @@ async function request(path, { method = 'GET', token, body } = {}) {
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
-  const json = await res.json();
+  const json = await res.json().catch(() => null);
   return { status: res.status, json };
+}
+
+async function loginAs(identifier, password) {
+  const challenge = await request('/auth/login-challenge');
+  // test ortaminda bot kontrolu gecsin diye min sureyi asiyoruz
+  await new Promise((r) => setTimeout(r, 1250));
+  return request('/auth/login', {
+    method: 'POST',
+    body: {
+      identifier,
+      password,
+      challengeToken: challenge.json.data.challengeToken,
+      website: '',
+      formStartedAt: challenge.json.data.issuedAt,
+    },
+  });
 }
 
 before(async () => {
@@ -75,18 +91,22 @@ test('1) Health check', async () => {
 });
 
 test('2) Login student', async () => {
-  const { status, json } = await request('/auth/login', { method: 'POST', body: { identifier: 'ogrenci@std.beun.edu.tr', password: '123456' } });
+  const { status, json } = await loginAs('ogrenci@std.beun.edu.tr', '123456');
   assert.equal(status, 200);
+  assert.ok(json.data.accessToken);
+  assert.ok(json.data.refreshToken);
   studentToken = json.data.accessToken;
 });
 
 test('3) Login admin', async () => {
-  const { json } = await request('/auth/login', { method: 'POST', body: { identifier: 'admin@beun.edu.tr', password: 'admin123' } });
+  const { status, json } = await loginAs('admin@beun.edu.tr', 'admin123');
+  assert.equal(status, 200);
   adminToken = json.data.accessToken;
 });
 
 test('4) Login advisor', async () => {
-  const { json } = await request('/auth/login', { method: 'POST', body: { identifier: 'advisor@beun.edu.tr', password: '123456' } });
+  const { status, json } = await loginAs('advisor@beun.edu.tr', '123456');
+  assert.equal(status, 200);
   advisorToken = json.data.accessToken;
 });
 
@@ -271,7 +291,7 @@ test('24) Docs endpoint returns openapi spec', async () => {
 });
 
 test('25) Auth refresh - yeni access token uretir', async () => {
-  const login = await request('/auth/login', { method: 'POST', body: { identifier: 'admin@beun.edu.tr', password: 'admin123' } });
+  const login = await loginAs('admin@beun.edu.tr', 'admin123');
   const { status, json } = await request('/auth/refresh', { method: 'POST', body: { refreshToken: login.json.data.refreshToken } });
   assert.equal(status, 200);
   assert.ok(json.data.accessToken);
@@ -300,6 +320,17 @@ test('27) Notifications - unread-count and read-all', async () => {
   assert.equal(status, 200);
   const after = await request('/notifications/unread-count', { token: studentToken });
   assert.equal(after.json.data.count, 0);
+});
+
+test('30) Bot dogrulamasi - honeypot doldurulursa reddedilir', async () => {
+  const challenge = await request('/auth/login-challenge');
+  await new Promise((r) => setTimeout(r, 1250));
+  const { status, json } = await request('/auth/login', {
+    method: 'POST',
+    body: { identifier: 'admin@beun.edu.tr', password: 'admin123', challengeToken: challenge.json.data.challengeToken, website: 'bot', formStartedAt: challenge.json.data.issuedAt },
+  });
+  assert.equal(status, 400);
+  assert.ok(['BOT_DETECTED', 'VALIDATION_ERROR'].includes(json.error.code));
 });
 
 test('29) Announcements - public list, admin create and pin ordering', async () => {

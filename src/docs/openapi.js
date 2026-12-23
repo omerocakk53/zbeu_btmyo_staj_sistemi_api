@@ -60,9 +60,10 @@ export const openapiSpec = {
   paths: {
     '/health': { get: { tags: ['Utils'], summary: 'Saglik kontrolu', security: [], responses: { 200: jsonResp('OK') } } },
     '/docs': { get: { tags: ['Utils'], summary: 'OpenAPI JSON', security: [], responses: { 200: jsonResp('OK') } } },
+    '/auth/login-challenge': { get: { tags: ['Auth'], summary: 'Giris oncesi arka plan bot dogrulama challenge tokeni', security: [], responses: { 200: jsonResp('challengeToken + issuedAt') } } },
     '/auth/login': {
       post: {
-        tags: ['Auth'], summary: 'Giris yap (rate-limit: 15dk/20 deneme)', security: [],
+        tags: ['Auth'], summary: 'Giris yap (rate-limit + bot dogrulamasi: challenge/honeypot/sure)', security: [],
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/LoginBody' } } } },
         responses: { 200: jsonResp('accessToken + refreshToken + user'), 401: jsonResp('Hatali bilgi') },
       },

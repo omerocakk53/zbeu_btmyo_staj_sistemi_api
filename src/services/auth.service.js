@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
@@ -20,7 +21,52 @@ function signRefreshToken(user) {
   );
 }
 
-export async function login({ identifier, password }) {
+export function createLoginChallenge() {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const issuedAt = Date.now();
+  const challengeToken = jwt.sign(
+    { type: 'login_challenge', nonce, issuedAt },
+    env.jwtAccessSecret,
+    { expiresIn: '10m' }
+  );
+  return { challengeToken, issuedAt };
+}
+
+function verifyBotCheck({ challengeToken, website, formStartedAt }) {
+  // Honeypot: gercek kullanici bu alani gormez/doldurmaz.
+  if (website && String(website).trim().length > 0) {
+    throw new AppError('Dogrulama basarisiz. Lutfen sayfayi yenileyip tekrar deneyin.', 400, 'BOT_DETECTED');
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(challengeToken, env.jwtAccessSecret);
+  } catch {
+    throw new AppError('Dogrulama suresi doldu. Lutfen tekrar deneyin.', 400, 'INVALID_CHALLENGE');
+  }
+
+  if (payload.type !== 'login_challenge') {
+    throw new AppError('Gecersiz dogrulama.', 400, 'INVALID_CHALLENGE');
+  }
+
+  const now = Date.now();
+  const startedAt = Number(formStartedAt);
+  const elapsedMs = now - startedAt;
+
+  // Cok hizli gonderim (bot) veya gecersiz zaman damgasi.
+  if (!Number.isFinite(startedAt) || startedAt > now + 5000 || elapsedMs < 1200) {
+    throw new AppError('Dogrulama basarisiz. Lutfen tekrar deneyin.', 400, 'BOT_DETECTED');
+  }
+
+  // Token suresi dolmus/eski form.
+  if (now - Number(payload.issuedAt) > 10 * 60 * 1000) {
+    throw new AppError('Dogrulama suresi doldu. Lutfen tekrar deneyin.', 400, 'INVALID_CHALLENGE');
+  }
+}
+
+export async function login({ identifier, password, challengeToken, website, formStartedAt }) {
+  verifyBotCheck({ challengeToken, website, formStartedAt });
+
   const user = await User.findOne({
     $or: [{ email: identifier }, { studentNo: identifier }, { tcNo: identifier }],
   });
