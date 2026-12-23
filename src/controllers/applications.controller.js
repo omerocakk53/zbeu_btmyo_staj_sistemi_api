@@ -29,13 +29,13 @@ export const getApplicationById = asyncHandler(async (req, res) => {
 });
 
 export const reviewApplication = asyncHandler(async (req, res) => {
-  const app = await applicationsService.reviewApplication(req.params.id, req.body);
+  const app = await applicationsService.reviewApplication(req.params.id, req.body, req.user);
   return ok(res, app);
 });
 
 
 export const getDashboardStats = asyncHandler(async (req, res) => {
-  return ok(res, await applicationsService.getDashboardStats(req.user.role));
+  return ok(res, await applicationsService.getDashboardStats(req.user));
 });
 
 export const exportApplicationsCsv = asyncHandler(async (_req, res) => {

@@ -8,12 +8,19 @@ import { createNotification } from './notifications.service.js';
 
 const FINAL_STATUSES = ['completed_success', 'completed_fail', 'cancelled', 'rejected'];
 
-async function ensureAdvisor(advisorId) {
+async function ensureAdvisor(advisorId, studentProgramCode) {
   if (advisorId) {
     const advisor = await User.findOne({ _id: advisorId, role: 'advisor' });
     if (!advisor) throw new AppError('Danisman bulunamadi', 400, 'INVALID_ADVISOR');
+    if (studentProgramCode && advisor.programCode && advisor.programCode !== studentProgramCode) {
+      throw new AppError('Danisman bolum kodu ogrenci ile eslesmiyor', 400, 'INVALID_ADVISOR');
+    }
     return advisor._id;
   }
+  const filter = { role: 'advisor' };
+  if (studentProgramCode) filter.programCode = studentProgramCode;
+  const matched = await User.findOne(filter).sort({ createdAt: 1 });
+  if (matched) return matched._id;
   const first = await User.findOne({ role: 'advisor' }).sort({ createdAt: 1 });
   return first?._id;
 }
@@ -47,7 +54,8 @@ export async function getMyApplication(userId) {
 
 export async function createOrUpdateApplication(userId, payload, files) {
   const existing = await Application.findOne({ userId, status: { $nin: FINAL_STATUSES } }).sort({ createdAt: -1 });
-  const advisorId = await ensureAdvisor(payload.advisorId);
+  const student = await User.findById(userId).select('programCode');
+  const advisorId = await ensureAdvisor(payload.advisorId, student?.programCode);
   const periodId = await ensurePeriod(payload.periodId);
   const fileData = mapFiles(files);
 
@@ -129,16 +137,22 @@ export async function uploadApplicationFiles(userId, applicationId, files) {
   return app;
 }
 
-export async function listApplications({ status, q }, _requester) {
+export async function listApplications({ status, q }, requester) {
   const filter = {};
   if (status && status !== 'all') filter.status = status;
 
-  // advisor goruntulemesi icin su an tum basvurular (mevcut sistem davranisi)
-  // ileride advisorId filtresi eklenebilir
   let apps = await Application.find(filter)
     .sort({ createdAt: -1 })
-    .populate('userId', 'fullName studentNo program tcNo phone email')
+    .populate('userId', 'fullName studentNo program programCode tcNo phone email')
     .populate('advisorId', 'fullName');
+
+  // Danisman sadece kendi bolum koduna (BVA/AYG/OGP) ait ogrencileri gorur
+  if (requester?.role === 'advisor') {
+    const advisor = await User.findById(requester.id).select('programCode');
+    if (advisor?.programCode) {
+      apps = apps.filter((a) => a.userId?.programCode === advisor.programCode);
+    }
+  }
 
   if (q) {
     const qq = q.toLowerCase();
@@ -154,20 +168,32 @@ export async function listApplications({ status, q }, _requester) {
 
 export async function getApplicationById(id, requester) {
   const app = await Application.findById(id)
-    .populate('userId', 'fullName studentNo tcNo email phone program classYear address city district birthDate birthPlace')
-    .populate('advisorId', 'fullName email program')
+    .populate('userId', 'fullName studentNo tcNo email phone program programCode classYear address city district birthDate birthPlace')
+    .populate('advisorId', 'fullName email program programCode')
     .populate('periodId', 'title academicYear startDate endDate deadline');
   if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
 
   const isOwner = app.userId?._id?.toString() === requester.id;
-  const isStaff = ['advisor', 'admin'].includes(requester.role);
-  if (!isOwner && !isStaff) throw new AppError('Bu basvuruya erisim yetkiniz yok', 403, 'FORBIDDEN');
+  const isAdmin = requester.role === 'admin';
+  let isAdvisorAllowed = false;
+  if (requester.role === 'advisor') {
+    const advisor = await User.findById(requester.id).select('programCode');
+    isAdvisorAllowed = !advisor?.programCode || advisor.programCode === app.userId?.programCode;
+  }
+  if (!isOwner && !isAdmin && !isAdvisorAllowed) throw new AppError('Bu basvuruya erisim yetkiniz yok', 403, 'FORBIDDEN');
   return app;
 }
 
-export async function reviewApplication(id, { action, note }) {
-  const app = await Application.findById(id);
+export async function reviewApplication(id, { action, note }, requester) {
+  const app = await Application.findById(id).populate('userId', 'programCode');
   if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
+
+  if (requester?.role === 'advisor') {
+    const advisor = await User.findById(requester.id).select('programCode');
+    if (advisor?.programCode && app.userId?.programCode && advisor.programCode !== app.userId.programCode) {
+      throw new AppError('Bu basvuruyu yonetme yetkiniz yok (bolum kodu uyusmuyor)', 403, 'FORBIDDEN');
+    }
+  }
 
   if (action === 'approve') {
     app.status = APPLICATION_STATUS.APPROVED_ADVISOR;
@@ -204,15 +230,27 @@ export async function reviewApplication(id, { action, note }) {
 }
 
 
-export async function getDashboardStats(_role) {
-  const totalStudents = await User.countDocuments({ role: 'student' });
-  const totalApplications = await Application.countDocuments();
-  const sgkPendingCount = await Application.countDocuments({ status: 'approved_advisor' });
-  const ongoingCount = await Application.countDocuments({ status: 'ongoing' });
-  const completedCount = await Application.countDocuments({ status: 'completed_success' });
-  const pendingAppsCount = await Application.countDocuments({ status: 'submitted' });
-  const pendingDiariesCount = await Application.countDocuments({ status: 'diary_submitted' });
-  const byStatus = await Application.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]);
+export async function getDashboardStats(requester) {
+  let studentFilter = { role: 'student' };
+  let appFilter = {};
+
+  if (requester?.role === 'advisor') {
+    const advisor = await User.findById(requester.id).select('programCode');
+    if (advisor?.programCode) {
+      studentFilter.programCode = advisor.programCode;
+      const ids = await User.find({ role: 'student', programCode: advisor.programCode }).distinct('_id');
+      appFilter = { userId: { $in: ids } };
+    }
+  }
+
+  const totalStudents = await User.countDocuments(studentFilter);
+  const totalApplications = await Application.countDocuments(appFilter);
+  const sgkPendingCount = await Application.countDocuments({ ...appFilter, status: 'approved_advisor' });
+  const ongoingCount = await Application.countDocuments({ ...appFilter, status: 'ongoing' });
+  const completedCount = await Application.countDocuments({ ...appFilter, status: 'completed_success' });
+  const pendingAppsCount = await Application.countDocuments({ ...appFilter, status: 'submitted' });
+  const pendingDiariesCount = await Application.countDocuments({ ...appFilter, status: 'diary_submitted' });
+  const byStatus = await Application.aggregate([{ $match: appFilter }, { $group: { _id: '$status', count: { $sum: 1 } } }]);
   return { totalStudents, totalApplications, sgkPendingCount, ongoingCount, completedCount, pendingAppsCount, pendingDiariesCount, byStatus };
 }
 

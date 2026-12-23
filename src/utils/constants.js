@@ -39,3 +39,12 @@ export const COMMISSION_DECISION = {
   FAIL: 'fail',
   REVISION: 'revision',
 };
+
+export const PROGRAM_CODES = {
+  BVA: 'Büyük Veri Analistliği',
+  AYG: 'Arka Yüz Yazılım Geliştirme',
+  OGP: 'Oyun Geliştirme ve Programlama',
+};
+
+export const PROGRAM_CODE_LIST = Object.keys(PROGRAM_CODES);
+

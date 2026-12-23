@@ -26,3 +26,16 @@ export const deleteUser = asyncHandler(async (req, res) => {
   const result = await usersService.deleteUser(req.params.id, req.user.id);
   return ok(res, result);
 });
+
+export const downloadStudentTemplate = asyncHandler(async (_req, res) => {
+  const csv = usersService.getStudentImportTemplate();
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="ogrenci_toplu_yukleme_sablonu.csv"');
+  return res.status(200).send(csv);
+});
+
+export const bulkImportStudents = asyncHandler(async (req, res) => {
+  const result = await usersService.bulkImportStudents(req.file);
+  return ok(res, result);
+});
+

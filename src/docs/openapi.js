@@ -76,6 +76,8 @@ export const openapiSpec = {
       post: { tags: ['Users'], summary: 'Kullanici olustur (admin)', responses: { 201: jsonResp('Kullanici'), 409: jsonResp('Email mevcut') } },
     },
     '/users/advisors': { get: { tags: ['Users'], summary: 'Danisman listesi', responses: { 200: jsonResp('Liste') } } },
+    '/users/import-template': { get: { tags: ['Users'], summary: 'Toplu ogrenci yukleme sablonu indir (admin)', responses: { 200: { description: 'CSV sablon' } } } },
+    '/users/bulk-import': { post: { tags: ['Users'], summary: 'Toplu ogrenci ice aktar CSV/XLSX (admin)', requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } } } }, responses: { 200: jsonResp('Ice aktarma sonucu') } } },
     '/users/{id}': { get: { tags: ['Users'], summary: 'Kullanici detayi (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Kullanici') } }, delete: { tags: ['Users'], summary: 'Kullanici sil (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Silindi') } } },
     '/periods/active': { get: { tags: ['Periods'], summary: 'Aktif donem', responses: { 200: jsonResp('Donem') } } },
     '/periods': { get: { tags: ['Periods'], summary: 'Donem listesi (admin)', responses: { 200: jsonResp('Liste') } }, post: { tags: ['Periods'], summary: 'Donem olustur (admin)', responses: { 201: jsonResp('Donem') } } },

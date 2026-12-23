@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const userSchema = new mongoose.Schema(
   {
     role: { type: String, enum: ['student', 'advisor', 'admin', 'universitesgksorumlusu'], required: true },
+    programCode: { type: String, enum: ['BVA', 'AYG', 'OGP'], trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
     fullName: { type: String, required: true, trim: true },
@@ -15,7 +16,7 @@ const userSchema = new mongoose.Schema(
     fatherName: { type: String },
     motherName: { type: String },
     department: { type: String, default: 'Bilişim Teknolojileri Meslek Yüksekokulu' },
-    program: { type: String, default: 'Bilgisayar Programcılığı' },
+    program: { type: String, enum: ['Büyük Veri Analisti', 'AYG', 'OGP'] },
     classYear: { type: Number, default: 2 },
     address: { type: String },
     city: { type: String, default: 'Zonguldak' },

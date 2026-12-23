@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const roleEnum = z.enum(['student', 'advisor', 'admin', 'universitesgksorumlusu']);
+const programCodeEnum = z.enum(['BVA', 'AYG', 'OGP']);
 
 export const createUserSchema = {
   body: z.object({
@@ -16,10 +17,15 @@ export const createUserSchema = {
     birthPlace: z.string().optional(),
     department: z.string().optional(),
     program: z.string().optional(),
+    programCode: programCodeEnum.optional(),
     classYear: z.coerce.number().int().optional(),
     address: z.string().optional(),
     city: z.string().optional(),
     district: z.string().optional(),
+  }).superRefine((val, ctx) => {
+    if ((val.role === 'student' || val.role === 'advisor') && !val.programCode) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['programCode'], message: 'Ogrenci ve danisman icin bolum kodu (BVA/AYG/OGP) zorunludur' });
+    }
   }),
 };
 
