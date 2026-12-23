@@ -231,7 +231,7 @@ export async function reviewApplication(id, { action, note }, requester) {
 
 
 export async function getDashboardStats(requester) {
-  let studentFilter = { role: 'student' };
+  const studentFilter = { role: 'student' };
   let appFilter = {};
 
   if (requester?.role === 'advisor') {

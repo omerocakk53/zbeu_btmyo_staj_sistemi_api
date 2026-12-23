@@ -11,8 +11,7 @@ function normalizeProgramCode(value) {
   return raw;
 }
 
-function parseImportRows(buffer, originalName = '') {
-  const name = String(originalName || '').toLowerCase();
+function parseImportRows(buffer) {
   // xlsx kutuphanesi CSV'yi de okuyabilir; boylece tirnak/virgul ayrisimi saglam olur.
   const wb = XLSX.read(buffer, { type: 'buffer', raw: false });
   const ws = wb.Sheets[wb.SheetNames[0]];
@@ -46,12 +45,15 @@ export async function createUser(payload) {
   const exists = await User.findOne({ email: payload.email.toLowerCase() });
   if (exists) throw new AppError('Bu e-posta ile kayitli kullanici var', 409, 'CONFLICT');
 
-  const passwordHash = await bcrypt.hash(payload.password, 10);
-  const user = await User.create({
-    ...payload,
-    email: payload.email.toLowerCase(),
-    passwordHash,
-  });
+  const data = { ...payload, email: payload.email.toLowerCase() };
+  if (data.programCode) {
+    data.programCode = normalizeProgramCode(data.programCode);
+    data.program = PROGRAM_CODES[data.programCode] || data.program || '';
+  }
+  const passwordHash = await bcrypt.hash(data.password, 10);
+  data.passwordHash = passwordHash;
+  delete data.password;
+  const user = await User.create(data);
   return user.toSafeJSON();
 }
 
@@ -131,7 +133,8 @@ export async function bulkImportStudents(file) {
       result.errors.push({ row: rowNum, email: payload.email, message: `Gecersiz bolum kodu (${payload.programCode || 'bos'}). Gecerli: BVA, AYG, OGP` });
       continue;
     }
-    if (!payload.program) payload.program = PROGRAM_CODES[payload.programCode];
+    // program alani programCode'a gore otomatik atanir
+    payload.program = PROGRAM_CODES[payload.programCode] || payload.program || '';
     if (payload.password.length < 6) {
       result.skipped++;
       result.errors.push({ row: rowNum, email: payload.email, message: 'Sifre en az 6 karakter olmali' });
