@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const roleEnum = z.enum(['student', 'advisor', 'admin']);
+const roleEnum = z.enum(['student', 'advisor', 'admin', 'universitesgksorumlusu']);
 
 export const createUserSchema = {
   body: z.object({

@@ -13,5 +13,6 @@ router.get('/advisors', requireRole('student', 'admin'), usersController.listAdv
 router.get('/', requireRole('admin'), validate(listUsersSchema), usersController.listUsers);
 router.get('/:id', requireRole('admin'), validate(userIdParamSchema), usersController.getUserById);
 router.post('/', requireRole('admin'), validate(createUserSchema), usersController.createUser);
+router.delete('/:id', requireRole('admin'), validate(userIdParamSchema), usersController.deleteUser);
 
 export default router;

@@ -76,7 +76,7 @@ export const openapiSpec = {
       post: { tags: ['Users'], summary: 'Kullanici olustur (admin)', responses: { 201: jsonResp('Kullanici'), 409: jsonResp('Email mevcut') } },
     },
     '/users/advisors': { get: { tags: ['Users'], summary: 'Danisman listesi', responses: { 200: jsonResp('Liste') } } },
-    '/users/{id}': { get: { tags: ['Users'], summary: 'Kullanici detayi (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Kullanici') } } },
+    '/users/{id}': { get: { tags: ['Users'], summary: 'Kullanici detayi (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Kullanici') } }, delete: { tags: ['Users'], summary: 'Kullanici sil (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Silindi') } } },
     '/periods/active': { get: { tags: ['Periods'], summary: 'Aktif donem', responses: { 200: jsonResp('Donem') } } },
     '/periods': { get: { tags: ['Periods'], summary: 'Donem listesi (admin)', responses: { 200: jsonResp('Liste') } }, post: { tags: ['Periods'], summary: 'Donem olustur (admin)', responses: { 201: jsonResp('Donem') } } },
     '/periods/{id}': { patch: { tags: ['Periods'], summary: 'Donem guncelle (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: jsonResp('Donem') } } },

@@ -40,3 +40,17 @@ export async function listAdvisors() {
   const advisors = await User.find({ role: 'advisor' }).sort({ fullName: 1 });
   return advisors.map((u) => u.toSafeJSON());
 }
+
+export async function deleteUser(id, requesterId) {
+  if (String(id) === String(requesterId)) {
+    throw new AppError('Kendi hesabinizi silemezsiniz', 400, 'BAD_REQUEST');
+  }
+  const user = await User.findById(id);
+  if (!user) throw new AppError('Kullanici bulunamadi', 404, 'NOT_FOUND');
+  if (user.role === 'admin') {
+    const adminCount = await User.countDocuments({ role: 'admin' });
+    if (adminCount <= 1) throw new AppError('Son admin kullanicisi silinemez', 400, 'BAD_REQUEST');
+  }
+  await user.deleteOne();
+  return { id: String(id), deleted: true };
+}

@@ -21,3 +21,8 @@ export const listAdvisors = asyncHandler(async (req, res) => {
   const advisors = await usersService.listAdvisors();
   return ok(res, advisors);
 });
+
+export const deleteUser = asyncHandler(async (req, res) => {
+  const result = await usersService.deleteUser(req.params.id, req.user.id);
+  return ok(res, result);
+});
