@@ -171,3 +171,33 @@ test('13) Calculate end date util', async () => {
   assert.equal(status, 200);
   assert.ok(json.data.endDate);
 });
+
+test('14) Diary - student gets my diary (30 logs)', async () => {
+  const { status, json } = await request('/diaries/my', { token: studentToken });
+  assert.equal(status, 200);
+  assert.equal(json.data.logs.length, 30);
+});
+
+test('15) Diary - update a log', async () => {
+  const my = await request('/diaries/my', { token: studentToken });
+  const logId = my.json.data.logs[0]._id;
+  const { status, json } = await request(`/diaries/${logId}`, {
+    method: 'PATCH',
+    token: studentToken,
+    body: { logDate: '2026-07-06', department: 'IT', workSummary: 'Oryantasyon ve sistem tanitimi yapildi.', learnings: 'Kurumsal surecler' },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.workSummary.includes('Oryantasyon'), true);
+});
+
+test('16) Diary - submit diary', async () => {
+  const { status, json } = await request(`/diaries/application/${applicationId}/submit`, { method: 'POST', token: studentToken });
+  assert.equal(status, 200);
+  assert.equal(json.data.status, 'diary_submitted');
+});
+
+test('17) Diary - advisor pending list includes submitted diary', async () => {
+  const { status, json } = await request('/diaries/pending', { token: advisorToken });
+  assert.equal(status, 200);
+  assert.ok(json.data.some((a) => a._id === applicationId));
+});

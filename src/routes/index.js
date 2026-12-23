@@ -5,6 +5,7 @@ import periodsRoutes from './periods.routes.js';
 import companiesRoutes from './companies.routes.js';
 import applicationsRoutes from './applications.routes.js';
 import notificationsRoutes from './notifications.routes.js';
+import diariesRoutes from './diaries.routes.js';
 import utilsRoutes from './utils.routes.js';
 
 const router = Router();
@@ -18,7 +19,7 @@ router.use('/users', usersRoutes);
 router.use('/periods', periodsRoutes);
 router.use('/companies', companiesRoutes);
 router.use('/applications', applicationsRoutes);
-// router.use('/diaries', diariesRoutes);
+router.use('/diaries', diariesRoutes);
 // router.use('/requests', requestsRoutes);
 // router.use('/evaluations', evaluationsRoutes);
 router.use('/notifications', notificationsRoutes);
