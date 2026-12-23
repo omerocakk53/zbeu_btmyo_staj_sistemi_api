@@ -56,6 +56,7 @@ Bu doküman, `ex/` altındaki mevcut Flask (Python) + Jinja monolitik uygulaman�
 | Veritabanı (prod opsiyon) | **PostgreSQL** | Üretim için daha güvenli/ölçeklenebilir |
 | ORM/Query | **Prisma** | Şema-first, migration, tip güvenliği, SQLite/Postgres desteği |
 | Auth | **JWT (access + refresh)** + bcrypt | SPA (React) için uygun, stateless API |
+| Rate limit | **express-rate-limit** | Login brute-force ve genel API koruması |
 | Validation | **Zod** | Şema tabanlı, okunur, controller öncesi temiz doğrulama |
 | Dosya yükleme | **Multer** | Express uyumlu, disk storage |
 | Güvenlik | **helmet**, **cors**, **express-rate-limit** | Temel HTTP güvenliği |
@@ -334,7 +335,7 @@ COMMISSION_DECISION = ['success', 'fail', 'revision']
 
 | Method | Endpoint | Auth | Rol | Açıklama | Eski Karşılık |
 |---|---|---|---|---|---|
-| POST | `/auth/login` | Public | - | Email/öğrenci no/TC + şifre ile giriş, JWT döner | `POST /login` |
+| POST | `/auth/login` | Public | - | Email/öğrenci no/TC + şifre ile giriş, access+refresh JWT döner (rate limit: 15dk/20 deneme) | `POST /login` |
 | POST | `/auth/refresh` | Public (refresh token) | - | Access token yenileme | - (yeni) |
 | POST | `/auth/logout` | Private | tümü | Çıkış / refresh iptali | `GET /logout` |
 | GET | `/auth/me` | Private | tümü | Oturumdaki kullanıcı profili | `g.user` bağlamı |
@@ -722,3 +723,16 @@ COMMISSION_DECISION = ['success', 'fail', 'revision']
 5. **Sprint 5:** documents data endpoints + export + hardening (validation/rate-limit/swagger)
 
 Bu sıra, frontend'in erken başlayabilmesi için önce auth ve başvuru akışını hazırlar.
+
+
+---
+
+## 13) Uygulanmış İyileştirmeler
+
+- **Access + Refresh JWT** (`/auth/login`, `/auth/refresh`, `/auth/logout`).
+- **Rate limiting:** login 15 dk / 20 deneme, genel API 1 dk / 300 istek.
+- **Detaylı OpenAPI 3.0 spec:** `GET /api/v1/docs` (etiketler, şemalar, request/response açıklamaları).
+- **Dosya indirme güvenliği:** DB referansı + owner/advisor/admin yetki kontrolü.
+- **Demo seed paritesi:** 3 rol, 3 öğrenci, 2 danışman, aktif dönem, firma havuzu, örnek başvuru/defter/talep/değerlendirme/bildirim.
+- **Otomatik test seti:** `npm test` (28/28 PASS) — auth/refresh, rol koruması, başvuru, defter, talep yan etkileri, SGK, değerlendirme, işsizlik fonu, CSV BOM, docs.
+- **ESLint:** `npm run lint` (0 error, 0 warning).

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate } from '../middlewares/auth.js';
 import { requireRole } from '../middlewares/requireRole.js';
 import { validate } from '../middlewares/validate.js';
-import { logIdSchema, appIdParamSchema, updateLogSchema } from '../validators/diary.schema.js';
+import { appIdParamSchema, updateLogSchema } from '../validators/diary.schema.js';
 import * as diariesController from '../controllers/diaries.controller.js';
 
 const router = Router();

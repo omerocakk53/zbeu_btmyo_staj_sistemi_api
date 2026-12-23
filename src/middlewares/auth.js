@@ -12,6 +12,7 @@ export function authenticate(req, _res, next) {
 
   try {
     const payload = jwt.verify(token, env.jwtAccessSecret);
+    if (payload.type !== 'access') throw new Error('bad token type');
     req.user = { id: payload.sub, role: payload.role, email: payload.email };
     return next();
   } catch {

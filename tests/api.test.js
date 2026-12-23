@@ -36,7 +36,7 @@ before(async () => {
 
   const adminPw = await bcrypt.hash('admin123', 10);
   const userPw = await bcrypt.hash('123456', 10);
-  const [admin, advisor] = await User.create([
+  const [, advisor] = await User.create([
     { role: 'admin', email: 'admin@beun.edu.tr', passwordHash: adminPw, fullName: 'Admin Test' },
     { role: 'advisor', email: 'advisor@beun.edu.tr', passwordHash: userPw, fullName: 'Advisor Test' },
   ]);
@@ -268,4 +268,49 @@ test('24) Docs endpoint returns openapi spec', async () => {
   const { status, json } = await request('/docs');
   assert.equal(status, 200);
   assert.equal(json.openapi, '3.0.3');
+});
+
+test('25) Auth refresh - yeni access token uretir', async () => {
+  const login = await request('/auth/login', { method: 'POST', body: { identifier: 'admin@beun.edu.tr', password: 'admin123' } });
+  const { status, json } = await request('/auth/refresh', { method: 'POST', body: { refreshToken: login.json.data.refreshToken } });
+  assert.equal(status, 200);
+  assert.ok(json.data.accessToken);
+  const me = await request('/auth/me', { token: json.data.accessToken });
+  assert.equal(me.status, 200);
+});
+
+test('26) SGK process - admin updates status and notifies student', async () => {
+  const list = await request('/sgk/applications', { token: adminToken });
+  assert.equal(list.status, 200);
+  // application artik tamamlanmis olabilir, yine de SGK islemi teknik olarak calismali
+  const { status, json } = await request(`/sgk/applications/${applicationId}/process`, {
+    method: 'POST', token: adminToken,
+    body: { sgkEntryNo: 'SGK-TEST-001', sgkEntryDate: '2026-06-25', startInternship: true },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.sgkStatus, 'completed');
+  assert.equal(json.data.status, 'ongoing');
+});
+
+test('27) Notifications - unread-count and read-all', async () => {
+  const before = await request('/notifications/unread-count', { token: studentToken });
+  assert.equal(before.status, 200);
+  assert.ok(typeof before.json.data.count === 'number');
+  const { status } = await request('/notifications/read-all', { method: 'PATCH', token: studentToken });
+  assert.equal(status, 200);
+  const after = await request('/notifications/unread-count', { token: studentToken });
+  assert.equal(after.json.data.count, 0);
+});
+
+test('28) Applications export CSV (admin)', async () => {
+  const res = await fetch(`${baseUrl}/applications/export/csv`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(res.status, 200);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const text = buf.toString('utf8');
+  assert.ok(text.includes('Ogrenci No'));
+  assert.equal(buf[0], 0xEF);
+  assert.equal(buf[1], 0xBB);
+  assert.equal(buf[2], 0xBF); // UTF-8 BOM
 });

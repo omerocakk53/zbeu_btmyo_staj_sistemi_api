@@ -3,7 +3,7 @@ import { authenticate } from '../middlewares/auth.js';
 import { requireRole } from '../middlewares/requireRole.js';
 import { validate } from '../middlewares/validate.js';
 import { createUploader } from '../config/upload.js';
-import { createRequestSchema, requestIdSchema, reviewRequestSchema } from '../validators/request.schema.js';
+import { createRequestSchema, reviewRequestSchema } from '../validators/request.schema.js';
 import * as requestsController from '../controllers/requests.controller.js';
 
 const router = Router();

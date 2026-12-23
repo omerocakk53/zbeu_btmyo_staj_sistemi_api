@@ -21,7 +21,7 @@ async function seed() {
   const adminPw = await bcrypt.hash('admin123', 10);
   const userPw = await bcrypt.hash('123456', 10);
 
-  const [admin, advisor, advisor2] = await User.create([
+  const [admin, advisor] = await User.create([
     { role: 'admin', email: 'admin@beun.edu.tr', passwordHash: adminPw, fullName: 'Doç. Dr. Fatih ERDOĞDU', tcNo: '11111111110', phone: '03723221703', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Yüksekokul Müdürü' },
     { role: 'advisor', email: 'ziya.dirlik@beun.edu.tr', passwordHash: userPw, fullName: 'Öğr. Gör. Ziya Dirlik', tcNo: '22222222220', phone: '03722577398', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Bilgisayar Programcılığı Bölüm Staj Danışmanı' },
     { role: 'advisor', email: 'gonul.tekce@beun.edu.tr', passwordHash: userPw, fullName: 'Gönül TEKCE', tcNo: '22222222222', phone: '03723221703', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Yüksekokul Sekreteri / Staj Sorumlusu' },

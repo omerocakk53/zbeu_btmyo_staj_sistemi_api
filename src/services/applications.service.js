@@ -129,7 +129,7 @@ export async function uploadApplicationFiles(userId, applicationId, files) {
   return app;
 }
 
-export async function listApplications({ status, q }, requester) {
+export async function listApplications({ status, q }, _requester) {
   const filter = {};
   if (status && status !== 'all') filter.status = status;
 
@@ -204,7 +204,7 @@ export async function reviewApplication(id, { action, note }) {
 }
 
 
-export async function getDashboardStats(role) {
+export async function getDashboardStats(_role) {
   const totalStudents = await User.countDocuments({ role: 'student' });
   const totalApplications = await Application.countDocuments();
   const sgkPendingCount = await Application.countDocuments({ status: 'approved_advisor' });
