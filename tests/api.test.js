@@ -254,3 +254,18 @@ test('22) Evaluation - advisor upserts evaluation and completes application', as
   const app = await request(`/applications/${applicationId}`, { token: advisorToken });
   assert.equal(app.json.data.status, 'completed_success');
 });
+
+test('23) Unemployment fund - student can submit', async () => {
+  const { status, json } = await request('/unemployment-fund', {
+    method: 'POST', token: studentToken,
+    body: { salaryPaid: 2500, bankName: 'Ziraat', iban: 'TR000000000000000000000001', reason: 'Test' }
+  });
+  assert.equal(status, 201);
+  assert.equal(json.data.requestType, 'unemployment_fund');
+});
+
+test('24) Docs endpoint returns openapi spec', async () => {
+  const { status, json } = await request('/docs');
+  assert.equal(status, 200);
+  assert.equal(json.openapi, '3.0.3');
+});
