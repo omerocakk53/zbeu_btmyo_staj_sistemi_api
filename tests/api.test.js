@@ -17,6 +17,7 @@ let baseUrl;
 let studentToken;
 let adminToken;
 let advisorToken;
+let sgkToken;
 let periodId;
 let advisorId;
 let companyId;
@@ -74,7 +75,10 @@ before(async () => {
     { role: 'advisor', email: 'advisor@beun.edu.tr', passwordHash: userPw, fullName: 'Advisor Test' },
   ]);
   advisorId = advisor._id.toString();
-  await User.create({ role: 'student', email: 'ogrenci@std.beun.edu.tr', passwordHash: userPw, fullName: 'Ogrenci Test', studentNo: '241103021', tcNo: '32145698710' });
+  await User.create([
+    { role: 'student', email: 'ogrenci@std.beun.edu.tr', passwordHash: userPw, fullName: 'Ogrenci Test', studentNo: '241103021', tcNo: '32145698710' },
+    { role: 'universitesgksorumlusu', email: 'sgk@beun.edu.tr', passwordHash: userPw, fullName: 'SGK Sorumlusu Test' },
+  ]);
 
   const period = await InternshipPeriod.create({
     title: '2026 Yaz Donemi', academicYear: '2025-2026',
@@ -105,6 +109,13 @@ test('1) Health check', async () => {
   const { status, json } = await request('/health');
   assert.equal(status, 200);
   assert.equal(json.data.status, 'ok');
+});
+
+test('1b) Login SGK responsible', async () => {
+  const { status, json } = await loginAs('sgk@beun.edu.tr', '123456');
+  assert.equal(status, 200);
+  assert.equal(json.data.user.role, 'universitesgksorumlusu');
+  sgkToken = json.data.accessToken;
 });
 
 test('2) Login student', async () => {
@@ -431,7 +442,20 @@ test('42) Digital fill - student can override non-registered fields', async () =
   assert.equal(forbidden.status, 403);
 });
 
-test('43) Digital fill - generates a PDF with the digital values inserted', async () => {
+test('43) Digital fill - confirmation required before PDF generation', async () => {
+  const beforeConfirm = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_basvuru_formu/filled-pdf`, {
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(beforeConfirm.status, 400);
+  const err = await beforeConfirm.json();
+  assert.equal(err.error.code, 'FORM_NOT_CONFIRMED');
+
+  const confirmed = await request(`/application-documents/${applicationId}/staj_basvuru_formu/confirm-form`, {
+    method: 'POST', token: studentToken,
+  });
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.json.data.confirmed, true);
+
   const res = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_basvuru_formu/filled-pdf`, {
     headers: { Authorization: `Bearer ${studentToken}` },
   });
@@ -440,11 +464,33 @@ test('43) Digital fill - generates a PDF with the digital values inserted', asyn
   const buf = Buffer.from(await res.arrayBuffer());
   assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
   assert.ok(buf.length > 100000);
+
+  // yeni bir duzenleme onayi sifirlar
+  const edited = await request(`/application-documents/${applicationId}/staj_basvuru_formu/fill-data`, {
+    method: 'PUT', token: studentToken, body: { fatherMother: 'Ahmet / Ayse' },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.json.data.confirmed, false);
+  await request(`/application-documents/${applicationId}/staj_basvuru_formu/confirm-form`, { method: 'POST', token: studentToken });
+});
+
+test('44) Digital fields - step-specific fields and DB defaults', async () => {
+  const diary = await request(`/application-documents/${applicationId}/staj_defteri/fill-data`, { token: studentToken });
+  assert.equal(diary.status, 200);
+  assert.equal(diary.json.data.editableBy, 'student');
+  assert.equal(diary.json.data.values.diaryStudentFullName, 'Ogrenci Test');
+  assert.equal(diary.json.data.values.diaryCompanyName, 'Test Firma A.Ş.');
+  assert.ok(diary.json.data.fields.some((f) => f.key === 'diarySupervisor'));
+
+  const receipt = await request(`/application-documents/${applicationId}/staj_dosyalari_teslim_tutanagi/fill-data`, { token: studentToken });
+  assert.equal(receipt.status, 200);
+  assert.equal(receipt.json.data.values.receiptHandoverName, 'Ogrenci Test');
+  assert.ok(receipt.json.data.fields.some((f) => f.key === 'receiptReceiverName'));
 });
 
 test('33) Application documents - step 2 is locked before step 1', async () => {
   const res = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
-    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'imzali.pdf',
+    token: sgkToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'imzali.pdf',
   });
   assert.equal(res.status, 400);
   assert.equal(res.json.error.code, 'STEP_LOCKED');
@@ -466,39 +512,73 @@ test('35) Application documents - advisor approves step 1', async () => {
   });
   assert.equal(status, 200);
   assert.equal(json.data.steps.find((s) => s.code === 'staj_basvuru_formu').status, 'approved');
+  // SGK adimi sonraki adimlari kilitlemez
+  assert.equal(json.data.steps.find((s) => s.code === 'staj_defteri').unlocked, true);
   assert.equal(json.data.nextCode, 'sgk_giris_belgesi');
 });
 
-test('36) Application documents - SGK step upload and approval', async () => {
-  const up = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
+test('36) Application documents - SGK step belongs to SGK responsible and does not block diary', async () => {
+  // ogrenci ve danisman SGK adimini yapamaz
+  const studentForbidden = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
     token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'sgk.pdf',
   });
+  assert.equal(studentForbidden.status, 403);
+  const advisorForbidden = await request(`/application-documents/${applicationId}/sgk-entry`, {
+    method: 'PUT', token: advisorToken,
+    body: { sgkEntryNo: '123', sgkEntryDate: '2026-07-06', insuranceType: '5510' },
+  });
+  assert.equal(advisorForbidden.status, 403);
+
+  // SGK sorumlusu giris bilgilerini kaydeder, onaylar ve PDF yukler
+  const entry = await request(`/application-documents/${applicationId}/sgk-entry`, {
+    method: 'PUT', token: sgkToken,
+    body: { sgkEntryNo: '9988776655', sgkEntryDate: '2026-07-06', insuranceType: '5510 / İşe Giriş' },
+  });
+  assert.equal(entry.status, 200);
+  assert.equal(entry.json.data.values.sgkEntryNo, '9988776655');
+
+  const up = await upload(`/application-documents/${applicationId}/sgk_giris_belgesi/upload-signed`, {
+    token: sgkToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'sgk.pdf',
+  });
   assert.equal(up.status, 200);
+
+  // SGK onaylanmadan once ogrenci staj defterini yukleyebilir
+  const diaryBefore = await upload(`/application-documents/${applicationId}/staj_defteri/upload-signed`, {
+    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'defter.pdf',
+  });
+  assert.equal(diaryBefore.status, 200);
+
   // danisman SGK adimini onaylayamaz
   const forbidden = await request(`/application-documents/${applicationId}/sgk_giris_belgesi/approve`, {
     method: 'POST', token: advisorToken, body: {},
   });
   assert.equal(forbidden.status, 403);
   const ok = await request(`/application-documents/${applicationId}/sgk_giris_belgesi/approve`, {
-    method: 'POST', token: adminToken, body: {},
+    method: 'POST', token: sgkToken, body: {},
   });
   assert.equal(ok.status, 200);
-  assert.equal(ok.json.data.nextCode, 'staj_defteri');
+  const appDoc = await Application.findById(applicationId);
+  assert.equal(appDoc.sgkStatus, 'completed');
+  assert.equal(appDoc.sgkEntryNo, '9988776655');
 });
 
-test('37) Application documents - diary approval triggers employer evaluation email', async () => {
+test('37) Application documents - diary approval does not auto-send; student sends employer evaluation', async () => {
   await Application.updateOne({ _id: applicationId }, { $set: { supervisorEmail: 'isyeri@test.com', supervisorName: 'Isyeri Yetkilisi' } });
-  const up = await upload(`/application-documents/${applicationId}/staj_defteri/upload-signed`, {
-    token: studentToken, fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'defter.pdf',
-  });
-  assert.equal(up.status, 200);
   const ap = await request(`/application-documents/${applicationId}/staj_defteri/approve`, {
     method: 'POST', token: advisorToken, body: {},
   });
   assert.equal(ap.status, 200);
   assert.equal(ap.json.data.nextCode, 'isyeri_degerlendirme_formu');
 
-  const doc = await ApplicationDocument.findOne({ applicationId, code: 'isyeri_degerlendirme_formu' });
+  let doc = await ApplicationDocument.findOne({ applicationId, code: 'isyeri_degerlendirme_formu' });
+  assert.ok(!doc.employerEmailSentAt);
+
+  // ogrenci "Gonder" butonuyla formu isyeri yetkilisine gonderir; onay yetkisi danismandadir
+  const sent = await request(`/application-documents/${applicationId}/send-employer-evaluation`, {
+    method: 'POST', token: studentToken,
+  });
+  assert.equal(sent.status, 200);
+  doc = await ApplicationDocument.findOne({ applicationId, code: 'isyeri_degerlendirme_formu' });
   assert.ok(doc.employerEmailSentAt);
   employerToken = doc.employerToken;
   const mail = await EmailOutbox.findOne({ applicationId, documentCode: 'isyeri_degerlendirme_formu' });
@@ -506,10 +586,32 @@ test('37) Application documents - diary approval triggers employer evaluation em
   assert.ok(mail.link.includes(employerToken));
 });
 
-test('38) Employer evaluation - public token page and signed upload', async () => {
+test('38) Employer evaluation - digital fields, confirmation and signed upload', async () => {
   const info = await request(`/public/employer-evaluation/${employerToken}`);
   assert.equal(info.status, 200);
   assert.equal(info.json.data.studentName, 'Ogrenci Test');
+
+  const fill = await request(`/public/employer-evaluation/${employerToken}/fill-data`);
+  assert.equal(fill.status, 200);
+  assert.equal(fill.json.data.values.evalStudentName, 'Ogrenci Test');
+  assert.ok(fill.json.data.fields.some((f) => f.key === 'evalInterest'));
+
+  const saved = await request(`/public/employer-evaluation/${employerToken}/fill-data`, {
+    method: 'PUT', body: { evalInterest: '95', evalGradeNumber: '92', evalComments: 'Basarili' },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.data.values.evalInterest, '95');
+  assert.equal(saved.json.data.confirmed, false);
+
+  const unconfirmed = await upload(`/public/employer-evaluation/${employerToken}/upload`, {
+    fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'isyeri-degerlendirme.pdf',
+  });
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(unconfirmed.json.error.code, 'FORM_NOT_CONFIRMED');
+
+  const confirm = await request(`/public/employer-evaluation/${employerToken}/confirm-form`, { method: 'POST' });
+  assert.equal(confirm.status, 200);
+  assert.equal(confirm.json.data.confirmed, true);
 
   const up = await upload(`/public/employer-evaluation/${employerToken}/upload`, {
     fileField: 'signedFile', fileBuffer: samplePdf, fileName: 'isyeri-degerlendirme.pdf',
@@ -550,6 +652,16 @@ test('39) Application documents - remaining approvals and final decision', async
   });
   assert.equal(fin.status, 200);
   assert.equal(fin.json.data.application.status, 'completed_success');
+});
+
+test('45) Application documents - queue scoping for SGK responsible and advisor', async () => {
+  const sgkQueue = await request('/application-documents/queue', { token: sgkToken });
+  assert.equal(sgkQueue.status, 200);
+  assert.ok(sgkQueue.json.data.every((d) => d.documentCode === 'sgk_giris_belgesi'));
+
+  const advisorQueue = await request('/application-documents/queue', { token: advisorToken });
+  assert.equal(advisorQueue.status, 200);
+  assert.ok(advisorQueue.json.data.every((d) => d.documentCode !== 'sgk_giris_belgesi'));
 });
 
 test('40) Application documents - signed file download requires access', async () => {

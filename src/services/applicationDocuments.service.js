@@ -12,8 +12,8 @@ import { APPLICATION_STATUS } from '../utils/constants.js';
 import { createNotification } from './notifications.service.js';
 import { sendEmail } from './email.service.js';
 import { resolveTemplateFilePath } from './documentTemplates.service.js';
-import { buildDigitalValues, describeDigitalFields, isPdfFillable, fillPdfTemplate } from './pdfFill.service.js';
-import { PDF_FORM_FIELD_KEYS, PDF_FORM_FIELDS } from '../utils/pdfFillLayouts.js';
+import { isPdfFillable, fillPdfTemplate } from './pdfFill.service.js';
+import { buildStepValues, describeStepFields, STEP_FORM_FIELDS, EVALUATION_FIELDS } from '../utils/documentFields.js';
 
 function newestFirst(a, b) {
   return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
@@ -91,7 +91,7 @@ export async function ensureDocuments(applicationId) {
 }
 
 function computeFlowState(docs) {
-  // Bir adim, onceki tum zorunlu adimlar onaylanmadan acilmaz.
+  // blocksAfter: false olan adim (SGK) sonraki adimlari kilitlemez.
   let previousApproved = true;
   const state = [];
   let nextCode = null;
@@ -109,6 +109,8 @@ function computeFlowState(docs) {
       status,
       templateId: doc?.templateId || null,
       templateOriginalName: doc?.templateOriginalName || '',
+      formConfirmedAt: doc?.formConfirmedAt || null,
+      formConfirmedByRole: doc?.formConfirmedByRole || '',
       signedFile: Boolean(doc?.signedFile),
       signedOriginalName: doc?.signedOriginalName || '',
       uploadedAt: doc?.uploadedAt || null,
@@ -130,11 +132,17 @@ function computeFlowState(docs) {
       continue;
     }
 
-    if (step.required) previousApproved = previousApproved && isDone;
+    if (step.required && step.blocksAfter !== false) previousApproved = previousApproved && isDone;
     if (!nextCode && !isDone) nextCode = step.code;
   }
 
   return { steps: state, nextCode };
+}
+
+function blockingStep(steps, step) {
+  return steps
+    .filter((s) => s.step < step.step && s.required && DOCUMENT_STEP_MAP[s.code].blocksAfter !== false)
+    .find((s) => s.status !== DOCUMENT_STATUS.APPROVED);
 }
 
 function serializeApp(app) {
@@ -154,6 +162,9 @@ function serializeApp(app) {
     companyRepName: app.companyRepName,
     companyRepEmail: app.companyRepEmail,
     sgkStatus: app.sgkStatus,
+    sgkEntryNo: app.sgkEntryNo || '',
+    sgkEntryDate: app.sgkEntryDate || '',
+    insuranceType: app.insuranceType || '',
     student: app.userId && app.userId.fullName
       ? {
           id: app.userId._id,
@@ -198,7 +209,7 @@ async function attachFillability(steps, docs) {
   return steps;
 }
 
-// ---- Dijital ortam bilgileriyle PDF doldurma ----
+// ---- Dijital belge bilgileri ve ekran onayi ----
 export async function getDigitalFormData(applicationId, code, requester) {
   const step = DOCUMENT_STEP_MAP[code];
   if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
@@ -206,42 +217,99 @@ export async function getDigitalFormData(applicationId, code, requester) {
   const docs = await ensureDocuments(applicationId);
   const doc = docs.find((d) => d.code === code);
   const info = await templateFillInfo(doc);
-  const values = buildDigitalValues(app, doc.formData || {});
+  const values = buildStepValues(app, code, doc.formData || {});
   return {
     code,
     title: step.title,
     step: step.step,
+    editableBy: step.filler,
     ...info,
-    fields: describeDigitalFields(values),
+    fields: describeStepFields(code, values),
     values,
     daysPerWeek: app.daysPerWeek,
+    confirmed: Boolean(doc.formConfirmedAt),
+    formConfirmedAt: doc.formConfirmedAt || null,
+    formConfirmedByRole: doc.formConfirmedByRole || '',
   };
+}
+
+function assertCanEnterStep(step, app, requester) {
+  if (step.filler === 'student') {
+    if (requester.role !== 'student' || app.userId?._id?.toString() !== requester.id) {
+      throw new AppError('Bu belge bilgilerini sadece basvuru sahibi ogrenci girebilir', 403, 'FORBIDDEN');
+    }
+  } else if (step.filler === 'sgk') {
+    if (!['universitesgksorumlusu', 'admin'].includes(requester.role)) {
+      throw new AppError('SGK bilgilerini sadece Universite SGK Sorumlusu girebilir', 403, 'FORBIDDEN');
+    }
+  } else if (step.filler === 'employer') {
+    // isyeri degerlendirmesi tokenli public uclardan doldurulur
+    throw new AppError('Bu belge isyeri yetkilisi tarafindan doldurulur', 403, 'FORBIDDEN');
+  }
 }
 
 export async function saveDigitalFormData(applicationId, code, payload, requester) {
   const step = DOCUMENT_STEP_MAP[code];
   if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
   const app = await assertCanAccessApplication(applicationId, requester);
-  if (requester.role !== 'student' || app.userId?._id?.toString() !== requester.id) {
-    throw new AppError('Belge bilgilerini sadece basvuru sahibi ogrenci duzenleyebilir', 403, 'FORBIDDEN');
-  }
+  assertCanEnterStep(step, app, requester);
+
   const docs = await ensureDocuments(applicationId);
   const { steps } = computeFlowState(docs);
   const state = steps.find((s) => s.code === code);
   if (state.status === DOCUMENT_STATUS.APPROVED) throw new AppError('Bu belge zaten onaylanmis', 400, 'ALREADY_APPROVED');
-  const blocking = steps.filter((s) => s.step < step.step && s.required).find((s) => s.status !== DOCUMENT_STATUS.APPROVED);
+  const blocking = blockingStep(steps, step);
   if (blocking) throw new AppError(`Once "${blocking.title}" adimini tamamlayiniz`, 400, 'STEP_LOCKED');
 
   const doc = docs.find((d) => d.code === code);
-  const fieldMap = Object.fromEntries(PDF_FORM_FIELDS.map((f) => [f.key, f.max]));
+  const fieldMap = Object.fromEntries((STEP_FORM_FIELDS[code] || []).map((f) => [f.key, f.max]));
   const clean = {};
-  for (const key of PDF_FORM_FIELD_KEYS) {
+  for (const key of Object.keys(fieldMap)) {
     if (Object.prototype.hasOwnProperty.call(payload, key)) {
       const val = payload[key];
       if (val !== null && val !== undefined) clean[key] = String(val).trim().slice(0, fieldMap[key]);
     }
   }
-  doc.formData = { ...(doc.formData || {}), ...clean };
+
+  if (code === 'sgk_giris_belgesi') {
+    if (clean.sgkEntryNo !== undefined) app.sgkEntryNo = clean.sgkEntryNo;
+    if (clean.sgkEntryDate !== undefined) app.sgkEntryDate = clean.sgkEntryDate;
+    if (clean.insuranceType !== undefined) app.insuranceType = clean.insuranceType;
+    if (app.sgkStatus === 'pending') app.sgkStatus = 'processed';
+    await app.save();
+  } else {
+    doc.formData = { ...(doc.formData || {}), ...clean };
+    // Bilgi degisirse onceki ekran onayi gecerliligi yitirir
+    doc.formConfirmedAt = null;
+    doc.formConfirmedBy = null;
+    doc.formConfirmedByRole = '';
+    await doc.save();
+  }
+
+  return getDigitalFormData(applicationId, code, requester);
+}
+
+export async function saveSgkEntry(applicationId, payload, requester) {
+  return saveDigitalFormData(applicationId, 'sgk_giris_belgesi', payload, requester);
+}
+
+export async function confirmDigitalForm(applicationId, code, requester) {
+  const step = DOCUMENT_STEP_MAP[code];
+  if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
+  const app = await assertCanAccessApplication(applicationId, requester);
+  assertCanEnterStep(step, app, requester);
+
+  const docs = await ensureDocuments(applicationId);
+  const { steps } = computeFlowState(docs);
+  const state = steps.find((s) => s.code === code);
+  if (state.status === DOCUMENT_STATUS.APPROVED) throw new AppError('Bu belge zaten onaylanmis', 400, 'ALREADY_APPROVED');
+  const blocking = blockingStep(steps, step);
+  if (blocking) throw new AppError(`Once "${blocking.title}" adimini tamamlayiniz`, 400, 'STEP_LOCKED');
+
+  const doc = docs.find((d) => d.code === code);
+  doc.formConfirmedAt = new Date();
+  doc.formConfirmedBy = requester.id;
+  doc.formConfirmedByRole = requester.role;
   await doc.save();
   return getDigitalFormData(applicationId, code, requester);
 }
@@ -254,10 +322,13 @@ export async function generateFilledPdf(applicationId, code, requester) {
   const doc = docs.find((d) => d.code === code);
   const info = await templateFillInfo(doc);
   if (!info.fillable) throw new AppError(info.fillReason || 'Bu sablon dijital doldurulamaz', 400, 'PDF_FILL_UNSUPPORTED');
+  if (!doc.formConfirmedAt) {
+    throw new AppError('PDF olusturmadan once bilgileri girdiginiz ekrandan onaylayiniz', 400, 'FORM_NOT_CONFIRMED');
+  }
 
   const fullPath = resolveTemplateFilePath({ fileName: doc.templateFileName });
   const buffer = fs.readFileSync(fullPath);
-  const values = buildDigitalValues(app, doc.formData || {});
+  const values = buildStepValues(app, code, doc.formData || {});
   const filled = await fillPdfTemplate({
     code,
     buffer,
@@ -275,11 +346,16 @@ export async function uploadSignedDocument(applicationId, code, file, requester)
   if (!file) throw new AppError('Imzali PDF dosyasi yukleyiniz', 400, 'FILE_REQUIRED');
 
   const app = await assertCanAccessApplication(applicationId, requester);
-  if (requester.role !== 'student' || app.userId?._id?.toString() !== requester.id) {
-    throw new AppError('Imzali belgeyi sadece basvuru sahibi ogrenci yukleyebilir', 403, 'FORBIDDEN');
-  }
-  if (step.filler !== 'student') {
-    throw new AppError('Bu adimin belgesi ogrenci tarafindan yuklenmez', 400, 'INVALID_STEP_FILLER');
+  if (step.filler === 'student') {
+    if (requester.role !== 'student' || app.userId?._id?.toString() !== requester.id) {
+      throw new AppError('Imzali belgeyi sadece basvuru sahibi ogrenci yukleyebilir', 403, 'FORBIDDEN');
+    }
+  } else if (step.filler === 'sgk') {
+    if (!['universitesgksorumlusu', 'admin'].includes(requester.role)) {
+      throw new AppError('SGK belgesini sadece Universite SGK Sorumlusu yukleyebilir', 403, 'FORBIDDEN');
+    }
+  } else {
+    throw new AppError('Bu adimin belgesi ilgili yetkili tarafindan yuklenir', 400, 'INVALID_STEP_FILLER');
   }
 
   const docs = await ensureDocuments(applicationId);
@@ -289,8 +365,7 @@ export async function uploadSignedDocument(applicationId, code, file, requester)
   if (state.status === DOCUMENT_STATUS.APPROVED) {
     throw new AppError('Bu belge zaten onaylanmis', 400, 'ALREADY_APPROVED');
   }
-  const previous = steps.filter((s) => s.step < step.step && s.required);
-  const blocking = previous.find((s) => s.status !== DOCUMENT_STATUS.APPROVED);
+  const blocking = blockingStep(steps, step);
   if (blocking) {
     throw new AppError(`Once "${blocking.title}" adimini tamamlayiniz`, 400, 'STEP_LOCKED');
   }
@@ -304,18 +379,8 @@ export async function uploadSignedDocument(applicationId, code, file, requester)
   doc.reviewNote = '';
   await doc.save();
 
-  // Ilgili onayciya bildirim
-  if (step.approver === 'sgk') {
-    const sgkUsers = await User.find({ role: 'universitesgksorumlusu' }).select('_id');
-    for (const u of sgkUsers) {
-      await createNotification({
-        userId: u._id,
-        title: 'SGK Belgesi Onay Bekliyor',
-        message: `${app.userId?.fullName || 'Ogrenci'} SGK giris belgesini yukledi. Inceleyip onaylayabilirsiniz.`,
-        link: '/sgk-sorumlu',
-      });
-    }
-  } else if (app.advisorId) {
+  // Ilgili onayciya bildirim (SGK adiminda yukleyen de onaylayan da SGK sorumlusudur)
+  if (step.approver === 'advisor' && app.advisorId) {
     await createNotification({
       userId: app.advisorId._id || app.advisorId,
       title: 'Imzali Belge Onay Bekliyor',
@@ -356,8 +421,7 @@ export async function approveDocument(applicationId, code, requester, { note = '
   if (doc.status === DOCUMENT_STATUS.APPROVED) {
     throw new AppError('Bu belge zaten onaylanmis', 400, 'ALREADY_APPROVED');
   }
-  const previous = steps.filter((s) => s.step < step.step && s.required);
-  const blocking = previous.find((s) => s.status !== DOCUMENT_STATUS.APPROVED);
+  const blocking = blockingStep(steps, step);
   if (blocking) {
     throw new AppError(`Once "${blocking.title}" adimini tamamlayiniz`, 400, 'STEP_LOCKED');
   }
@@ -387,16 +451,17 @@ export async function approveDocument(applicationId, code, requester, { note = '
   }
 
   if (code === 'staj_defteri') {
-    const sent = await triggerEmployerEvaluation(app, requester, { onlyIfNotSent: true });
-    if (sent.warning) warnings.push(sent.warning);
+    warnings.push('Staj defteriniz onaylandi. Isyeri degerlendirme formunu "Gönder" butonuyla isyeri yetkilisine gonderiniz.');
   }
 
   if (app.userId?._id) {
     await createNotification({
       userId: app.userId._id,
       title: 'Belgeniz Onaylandi',
-      message: `"${step.title}" belgeniz onaylandi.`,
-      link: '/ogrenci/belgeler',
+      message: code === 'staj_defteri'
+        ? 'Staj defteriniz onaylandi. Simdi isyeri degerlendirme formunu gonderebilirsiniz.'
+        : `"${step.title}" belgeniz onaylandi.`,
+      link: '/ogrenci/basvuru',
     });
   }
 
@@ -431,7 +496,7 @@ export async function requestRevision(applicationId, code, requester, { note = '
       userId: app.userId._id,
       title: 'Belgenizde Duzeltme Istendi',
       message: `"${step.title}" belgeniz icin duzeltme istendi: ${doc.reviewNote}`,
-      link: '/ogrenci/belgeler',
+      link: '/ogrenci/basvuru',
     });
   }
 
@@ -476,6 +541,12 @@ async function triggerEmployerEvaluation(app, requester, { onlyIfNotSent = false
 
 export async function sendEmployerEvaluation(applicationId, requester) {
   const app = await assertCanAccessApplication(applicationId, requester);
+  if (requester.role === 'student' && app.userId?._id?.toString() !== requester.id) {
+    throw new AppError('Bu islemi sadece basvuru sahibi ogrenci yapabilir', 403, 'FORBIDDEN');
+  }
+  if (!['student', 'advisor', 'admin'].includes(requester.role)) {
+    throw new AppError('Yetkiniz yok', 403, 'FORBIDDEN');
+  }
   const docs = await ensureDocuments(applicationId);
   const diary = docs.find((d) => d.code === 'staj_defteri');
   if (!diary || diary.status !== DOCUMENT_STATUS.APPROVED) {
@@ -483,6 +554,14 @@ export async function sendEmployerEvaluation(applicationId, requester) {
   }
   const result = await triggerEmployerEvaluation(app, requester, { onlyIfNotSent: false });
   if (result.warning) throw new AppError(result.warning, 400, 'EMPLOYER_EMAIL_MISSING');
+  if (app.userId?._id && requester.role !== 'student') {
+    await createNotification({
+      userId: app.userId._id,
+      title: 'Isyeri Degerlendirme Formu Gonderildi',
+      message: `Degerlendirme formu ${result.email} adresine gonderildi.`,
+      link: '/ogrenci/basvuru',
+    });
+  }
   return result;
 }
 
@@ -509,6 +588,7 @@ export async function getEmployerEvaluationByToken(token) {
     supervisorName: doc.applicationId?.supervisorName || '',
     signedOriginalName: doc.signedOriginalName || '',
     returnedAt: doc.employerReturnedAt || null,
+    confirmed: Boolean(doc.formConfirmedAt),
     template: template?.fileName
       ? { id: template._id, originalName: template.originalName, mimeType: template.mimeType }
       : null,
@@ -526,13 +606,69 @@ export async function getEmployerTemplateByToken(token) {
   return { fullPath: full, originalName: tpl.originalName || tpl.fileName, mimeType: tpl.mimeType };
 }
 
-export async function uploadEmployerEvaluationByToken(token, file) {
+async function loadEmployerContext(token) {
   if (!token) throw new AppError('Gecersiz baglanti', 400, 'INVALID_TOKEN');
-  if (!file) throw new AppError('Imzali PDF dosyasi yukleyiniz', 400, 'FILE_REQUIRED');
   const doc = await ApplicationDocument.findOne({ code: 'isyeri_degerlendirme_formu', employerToken: token });
   if (!doc) throw new AppError('Degerlendirme baglantisi bulunamadi veya gecersiz', 404, 'NOT_FOUND');
+  const app = await Application.findById(doc.applicationId)
+    .populate('userId', 'fullName studentNo tcNo email phone program programCode classYear birthDate')
+    .populate('advisorId', 'fullName')
+    .populate('periodId', 'title academicYear');
+  return { doc, app };
+}
+
+function employerFillResponse(doc, app) {
+  const values = buildStepValues(app, 'isyeri_degerlendirme_formu', doc.formData || {});
+  return {
+    code: 'isyeri_degerlendirme_formu',
+    fields: describeStepFields('isyeri_degerlendirme_formu', values),
+    values,
+    confirmed: Boolean(doc.formConfirmedAt),
+    formConfirmedAt: doc.formConfirmedAt || null,
+    status: doc.status,
+  };
+}
+
+export async function getEmployerFillDataByToken(token) {
+  const { doc, app } = await loadEmployerContext(token);
+  return employerFillResponse(doc, app);
+}
+
+export async function saveEmployerFillDataByToken(token, payload) {
+  const { doc, app } = await loadEmployerContext(token);
+  if (doc.status === DOCUMENT_STATUS.APPROVED) throw new AppError('Bu degerlendirme zaten onaylanmis', 400, 'ALREADY_APPROVED');
+  const fieldMap = Object.fromEntries(EVALUATION_FIELDS.map((f) => [f.key, f.max]));
+  const clean = {};
+  for (const key of Object.keys(fieldMap)) {
+    if (Object.prototype.hasOwnProperty.call(payload, key) && payload[key] !== null && payload[key] !== undefined) {
+      clean[key] = String(payload[key]).trim().slice(0, fieldMap[key]);
+    }
+  }
+  doc.formData = { ...(doc.formData || {}), ...clean };
+  doc.formConfirmedAt = null;
+  doc.formConfirmedBy = null;
+  doc.formConfirmedByRole = '';
+  await doc.save();
+  return employerFillResponse(doc, app);
+}
+
+export async function confirmEmployerFormByToken(token) {
+  const { doc, app } = await loadEmployerContext(token);
+  if (doc.status === DOCUMENT_STATUS.APPROVED) throw new AppError('Bu degerlendirme zaten onaylanmis', 400, 'ALREADY_APPROVED');
+  doc.formConfirmedAt = new Date();
+  doc.formConfirmedByRole = 'employer';
+  await doc.save();
+  return employerFillResponse(doc, app);
+}
+
+export async function uploadEmployerEvaluationByToken(token, file) {
+  if (!file) throw new AppError('Imzali PDF dosyasi yukleyiniz', 400, 'FILE_REQUIRED');
+  const { doc } = await loadEmployerContext(token);
   if (doc.status === DOCUMENT_STATUS.APPROVED) {
     throw new AppError('Bu degerlendirme zaten onaylanmis', 400, 'ALREADY_APPROVED');
+  }
+  if (!doc.formConfirmedAt) {
+    throw new AppError('Imzali PDF yuklemeden once degerlendirme bilgilerini ekrandan onaylayiniz', 400, 'FORM_NOT_CONFIRMED');
   }
 
   doc.signedFile = file.filename;
@@ -592,7 +728,7 @@ export async function submitFinalDecision(applicationId, { decision, note = '' }
       userId: app.userId._id,
       title: 'Staj Sonucunuz Aciklandi',
       message: decision === FINAL_DECISION.SUCCESS ? 'Stajiniz BASARILI olarak degerlendirildi. Tebrikler!' : 'Stajiniz BASARISIZ olarak degerlendirildi.',
-      link: '/ogrenci/belgeler',
+      link: '/ogrenci/basvuru',
     });
   }
 
@@ -633,7 +769,7 @@ export async function listDocumentsQueue(requester, { status } = {}) {
     const docs = await ensureDocuments(app._id);
     const stepCodes = requester.role === 'universitesgksorumlusu'
       ? ['sgk_giris_belgesi']
-      : DOCUMENT_STEPS.filter((s) => s.code !== 'final_decision').map((s) => s.code);
+      : DOCUMENT_STEPS.filter((s) => s.code !== 'final_decision' && (requester.role !== 'advisor' || s.code !== 'sgk_giris_belgesi')).map((s) => s.code);
 
     for (const doc of docs) {
       if (!stepCodes.includes(doc.code)) continue;

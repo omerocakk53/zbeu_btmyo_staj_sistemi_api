@@ -96,10 +96,11 @@ async function seed() {
   const adminPw = await bcrypt.hash('admin123', 10);
   const userPw = await bcrypt.hash('123456', 10);
 
-  const [admin, advisor] = await User.create([
+  const [admin, advisor, , sgk] = await User.create([
     { role: 'admin', email: 'admin@beun.edu.tr', passwordHash: adminPw, fullName: 'Doç. Dr. Fatih ERDOĞDU', tcNo: '11111111110', phone: '03723221703', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Yüksekokul Müdürü' },
     { role: 'advisor', email: 'ziya.dirlik@beun.edu.tr', passwordHash: userPw, fullName: 'Öğr. Gör. Ziya Dirlik', tcNo: '22222222220', phone: '03722577398', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Büyük Veri Analistliği', programCode: 'BVA' },
     { role: 'advisor', email: 'gonul.tekce@beun.edu.tr', passwordHash: userPw, fullName: 'Gönül TEKCE', tcNo: '22222222222', phone: '03723221703', department: 'Bilişim Teknolojileri Meslek Yüksekokulu', program: 'Arka Yüz Yazılım Geliştirme', programCode: 'AYG' },
+    { role: 'universitesgksorumlusu', email: 'sgk@beun.edu.tr', passwordHash: userPw, fullName: 'Üniversite SGK Sorumlusu', tcNo: '33333333330', phone: '03723221703', department: 'Bilişim Teknolojileri Meslek Yüksekokulu' },
   ]);
 
   const [s1, s2, s3] = await User.create([
@@ -185,7 +186,7 @@ async function seed() {
   ]);
 
   console.log('[seed] Demo veriler olusturuldu.');
-  console.log({ admin: admin.email, advisor: advisor.email, student: s1.email });
+  console.log({ admin: admin.email, advisor: advisor.email, sgk: sgk.email, student: s1.email });
   await disconnectDB();
 }
 

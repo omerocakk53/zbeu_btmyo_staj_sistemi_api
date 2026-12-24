@@ -10,6 +10,7 @@ import {
   finalDecisionSchema,
   queueQuerySchema,
   fillDataSchema,
+  sgkEntrySchema,
 } from '../validators/document.schema.js';
 import * as controller from '../controllers/applicationDocuments.controller.js';
 
@@ -23,12 +24,14 @@ router.get('/queue', requireRole('advisor', 'admin', 'universitesgksorumlusu'), 
 router.get('/:applicationId', ALL, validate(applicationIdParamSchema), controller.getFlow);
 router.get('/:applicationId/:code/file', ALL, validate(applicationStepParamSchema), controller.getSignedFile);
 router.get('/:applicationId/:code/fill-data', ALL, validate(applicationStepParamSchema), controller.getFillData);
-router.put('/:applicationId/:code/fill-data', requireRole('student'), validate(fillDataSchema), controller.saveFillData);
+router.put('/:applicationId/:code/fill-data', ALL, validate(fillDataSchema), controller.saveFillData);
+router.post('/:applicationId/:code/confirm-form', ALL, validate(applicationStepParamSchema), controller.confirmFillData);
 router.get('/:applicationId/:code/filled-pdf', ALL, validate(applicationStepParamSchema), controller.getFilledPdf);
-router.post('/:applicationId/:code/upload-signed', requireRole('student'), upload, validate(applicationStepParamSchema), controller.uploadSigned);
+router.put('/:applicationId/sgk-entry', requireRole('universitesgksorumlusu', 'admin'), validate(sgkEntrySchema), controller.saveSgkEntry);
+router.post('/:applicationId/:code/upload-signed', ALL, upload, validate(applicationStepParamSchema), controller.uploadSigned);
 router.post('/:applicationId/:code/approve', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.approve);
 router.post('/:applicationId/:code/revision', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.revision);
 router.post('/:applicationId/final-decision', requireRole('advisor', 'admin'), validate(finalDecisionSchema), controller.finalDecision);
-router.post('/:applicationId/send-employer-evaluation', requireRole('advisor', 'admin'), validate(applicationIdParamSchema), controller.sendEmployerEvaluation);
+router.post('/:applicationId/send-employer-evaluation', requireRole('student', 'advisor', 'admin'), validate(applicationIdParamSchema), controller.sendEmployerEvaluation);
 
 export default router;

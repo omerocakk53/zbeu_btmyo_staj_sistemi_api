@@ -47,6 +47,14 @@ export const saveFillData = asyncHandler(async (req, res) => {
   return ok(res, await docsService.saveDigitalFormData(req.params.applicationId, req.params.code, req.body, req.user));
 });
 
+export const saveSgkEntry = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.saveSgkEntry(req.params.applicationId, req.body, req.user));
+});
+
+export const confirmFillData = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.confirmDigitalForm(req.params.applicationId, req.params.code, req.user));
+});
+
 export const getFilledPdf = asyncHandler(async (req, res) => {
   const { buffer, originalName } = await docsService.generateFilledPdf(req.params.applicationId, req.params.code, req.user);
   res.setHeader('Content-Type', 'application/pdf');
@@ -61,6 +69,18 @@ export const listQueue = asyncHandler(async (req, res) => {
 // ---- Public (isyeri degerlendirme token) ----
 export const getEmployerEvaluation = asyncHandler(async (req, res) => {
   return ok(res, await docsService.getEmployerEvaluationByToken(req.params.token));
+});
+
+export const getEmployerFillData = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.getEmployerFillDataByToken(req.params.token));
+});
+
+export const saveEmployerFillData = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.saveEmployerFillDataByToken(req.params.token, req.body));
+});
+
+export const confirmEmployerForm = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.confirmEmployerFormByToken(req.params.token));
 });
 
 export const uploadEmployerEvaluation = asyncHandler(async (req, res) => {
