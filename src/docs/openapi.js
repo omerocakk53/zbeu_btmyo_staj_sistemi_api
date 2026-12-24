@@ -85,6 +85,11 @@ export const openapiSpec = {
     '/application-documents/{applicationId}/{code}/approve': { post: { tags: ['Documents'], summary: 'Belgeyi onayla (danisman/SGK/admin)', responses: { 200: jsonResp('Akis') } } },
     '/application-documents/{applicationId}/{code}/revision': { post: { tags: ['Documents'], summary: 'Duzeltme iste', responses: { 200: jsonResp('Akis') } } },
     '/application-documents/{applicationId}/final-decision': { post: { tags: ['Documents'], summary: 'Nihai karar (success/fail)', responses: { 200: jsonResp('Akis') } } },
+    '/application-documents/{applicationId}/{code}/fill-data': {
+      get: { tags: ['Documents'], summary: 'Dijital PDF icin alan degerleri (DB + ogrenci duzenlemeleri)', responses: { 200: jsonResp('Alanlar') } },
+      put: { tags: ['Documents'], summary: 'Dijital PDF alanlarini kaydet (ogrenci)', responses: { 200: jsonResp('Alanlar') } },
+    },
+    '/application-documents/{applicationId}/{code}/filled-pdf': { get: { tags: ['Documents'], summary: 'Dijital bilgilerle doldurulmus PDF indir', responses: { 200: { description: 'PDF' } } } },
     '/application-documents/{applicationId}/{code}/file': { get: { tags: ['Documents'], summary: 'Imzali PDF indir/goruntule', responses: { 200: { description: 'PDF' } } } },
     '/public/employer-evaluation/{token}': { get: { tags: ['Public'], summary: 'Isyeri degerlendirme formu (tokenli)', responses: { 200: jsonResp('Form bilgisi') } } },
     '/public/employer-evaluation/{token}/template': { get: { tags: ['Public'], summary: 'Isyeri degerlendirme sablonu', responses: { 200: { description: 'Dosya' } } } },

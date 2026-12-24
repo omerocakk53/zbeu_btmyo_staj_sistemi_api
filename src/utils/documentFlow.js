@@ -6,7 +6,7 @@ export const DOCUMENT_STEPS = [
     step: 1,
     code: 'staj_basvuru_formu',
     title: 'İş Yeri Zorunlu Staj Sözleşmesi / Başvuru Formu',
-    description: 'Admin tarafından yüklenen resmi başvuru/sözleşme formunu indirin, bilgileri doldurup ıslak imzalatın ve taranmış imzalı PDF’i yükleyin.',
+    description: 'Öğrenci ve staj yeri bilgileriniz resmi form dijital olarak doldurulur. Oluşan PDF’i indirip çıktısını alın, ıslak imzalatın ve taranmış imzalı PDF’i yükleyin.',
     filler: 'student',
     approver: 'advisor',
     required: true,

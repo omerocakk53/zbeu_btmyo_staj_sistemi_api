@@ -38,6 +38,22 @@ export const getSignedFile = asyncHandler(async (req, res) => {
   return res.sendFile(fullPath);
 });
 
+
+export const getFillData = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.getDigitalFormData(req.params.applicationId, req.params.code, req.user));
+});
+
+export const saveFillData = asyncHandler(async (req, res) => {
+  return ok(res, await docsService.saveDigitalFormData(req.params.applicationId, req.params.code, req.body, req.user));
+});
+
+export const getFilledPdf = asyncHandler(async (req, res) => {
+  const { buffer, originalName } = await docsService.generateFilledPdf(req.params.applicationId, req.params.code, req.user);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(originalName)}`);
+  return res.send(buffer);
+});
+
 export const listQueue = asyncHandler(async (req, res) => {
   return ok(res, await docsService.listDocumentsQueue(req.user, req.query));
 });

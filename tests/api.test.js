@@ -9,6 +9,8 @@ import { Company } from '../src/models/Company.js';
 import { Application } from '../src/models/Application.js';
 import { ApplicationDocument } from '../src/models/ApplicationDocument.js';
 import { EmailOutbox } from '../src/models/EmailOutbox.js';
+import fs from 'fs';
+import path from 'path';
 
 let server;
 let baseUrl;
@@ -390,8 +392,8 @@ test('31) Document templates - admin uploads a template', async () => {
     token: adminToken,
     fields: { code: 'staj_basvuru_formu' },
     fileField: 'file',
-    fileBuffer: samplePdf,
-    fileName: 'staj-basvuru.pdf',
+    fileBuffer: fs.readFileSync(path.resolve('src/db/seed-templates/stajbasvuruformuvestajsozlesmesi2.pdf')),
+    fileName: 'stajbasvuruformuvestajsozlesmesi2.pdf',
   });
   assert.equal(status, 201);
   assert.equal(json.data.code, 'staj_basvuru_formu');
@@ -403,6 +405,41 @@ test('32) Document steps - template visible to student', async () => {
   const step1 = json.data.find((s) => s.code === 'staj_basvuru_formu');
   assert.equal(step1.hasTemplate, true);
   assert.ok(step1.template.id);
+});
+
+test('41) Digital fill - form data comes from student and application records', async () => {
+  const { status, json } = await request(`/application-documents/${applicationId}/staj_basvuru_formu/fill-data`, { token: studentToken });
+  assert.equal(status, 200);
+  assert.equal(json.data.fillable, true);
+  assert.equal(json.data.fillMode, 'layout');
+  assert.equal(json.data.values.studentFullName, 'Ogrenci Test');
+  assert.equal(json.data.values.companyName, 'Test Firma A.Ş.');
+  assert.equal(json.data.values.startDate, '06/07/2026');
+});
+
+test('42) Digital fill - student can override non-registered fields', async () => {
+  const { status, json } = await request(`/application-documents/${applicationId}/staj_basvuru_formu/fill-data`, {
+    method: 'PUT', token: studentToken, body: { fatherMother: 'Ahmet / Ayse', companyAddress: 'Yeni Adres No:1' },
+  });
+  assert.equal(status, 200);
+  assert.equal(json.data.values.fatherMother, 'Ahmet / Ayse');
+  assert.equal(json.data.values.companyAddress, 'Yeni Adres No:1');
+
+  const forbidden = await request(`/application-documents/${applicationId}/staj_basvuru_formu/fill-data`, {
+    method: 'PUT', token: adminToken, body: { companyAddress: 'Admin degisikligi' },
+  });
+  assert.equal(forbidden.status, 403);
+});
+
+test('43) Digital fill - generates a PDF with the digital values inserted', async () => {
+  const res = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_basvuru_formu/filled-pdf`, {
+    headers: { Authorization: `Bearer ${studentToken}` },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/pdf');
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-');
+  assert.ok(buf.length > 100000);
 });
 
 test('33) Application documents - step 2 is locked before step 1', async () => {
@@ -525,3 +562,4 @@ test('40) Application documents - signed file download requires access', async (
   const anon = await fetch(`${baseUrl}/application-documents/${applicationId}/staj_defteri/file`);
   assert.equal(anon.status, 401);
 });
+

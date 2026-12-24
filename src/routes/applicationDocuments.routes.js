@@ -9,6 +9,7 @@ import {
   noteBodySchema,
   finalDecisionSchema,
   queueQuerySchema,
+  fillDataSchema,
 } from '../validators/document.schema.js';
 import * as controller from '../controllers/applicationDocuments.controller.js';
 
@@ -21,6 +22,9 @@ const ALL = requireRole('student', 'advisor', 'admin', 'universitesgksorumlusu')
 router.get('/queue', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(queueQuerySchema), controller.listQueue);
 router.get('/:applicationId', ALL, validate(applicationIdParamSchema), controller.getFlow);
 router.get('/:applicationId/:code/file', ALL, validate(applicationStepParamSchema), controller.getSignedFile);
+router.get('/:applicationId/:code/fill-data', ALL, validate(applicationStepParamSchema), controller.getFillData);
+router.put('/:applicationId/:code/fill-data', requireRole('student'), validate(fillDataSchema), controller.saveFillData);
+router.get('/:applicationId/:code/filled-pdf', ALL, validate(applicationStepParamSchema), controller.getFilledPdf);
 router.post('/:applicationId/:code/upload-signed', requireRole('student'), upload, validate(applicationStepParamSchema), controller.uploadSigned);
 router.post('/:applicationId/:code/approve', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.approve);
 router.post('/:applicationId/:code/revision', requireRole('advisor', 'admin', 'universitesgksorumlusu'), validate(noteBodySchema), controller.revision);

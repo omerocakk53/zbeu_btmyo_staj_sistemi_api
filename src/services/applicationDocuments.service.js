@@ -11,6 +11,9 @@ import { DOCUMENT_STEPS, DOCUMENT_STEP_MAP, DOCUMENT_STATUS, FINAL_DECISION } fr
 import { APPLICATION_STATUS } from '../utils/constants.js';
 import { createNotification } from './notifications.service.js';
 import { sendEmail } from './email.service.js';
+import { resolveTemplateFilePath } from './documentTemplates.service.js';
+import { buildDigitalValues, describeDigitalFields, isPdfFillable, fillPdfTemplate } from './pdfFill.service.js';
+import { PDF_FORM_FIELD_KEYS, PDF_FORM_FIELDS } from '../utils/pdfFillLayouts.js';
 
 function newestFirst(a, b) {
   return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
@@ -20,7 +23,8 @@ function newestFirst(a, b) {
 async function assertCanAccessApplication(applicationId, requester, { allowSgk = true } = {}) {
   const app = await Application.findById(applicationId)
     .populate('userId', 'fullName studentNo tcNo email phone program programCode classYear address city district birthDate birthPlace')
-    .populate('advisorId', 'fullName email program programCode');
+    .populate('advisorId', 'fullName email program programCode')
+    .populate('periodId', 'title academicYear startDate endDate');
   if (!app) throw new AppError('Basvuru bulunamadi', 404, 'NOT_FOUND');
 
   if (requester.role === 'admin') return app;
@@ -167,7 +171,101 @@ export async function getFlow(applicationId, requester) {
   const app = await assertCanAccessApplication(applicationId, requester);
   const docs = await ensureDocuments(applicationId);
   const { steps, nextCode } = computeFlowState(docs);
+  await attachFillability(steps, docs);
   return { application: serializeApp(app), steps, nextCode };
+}
+
+async function templateFillInfo(doc) {
+  if (!doc?.templateFileName || !String(doc.templateOriginalName || '').toLowerCase().endsWith('.pdf')) {
+    return { fillable: false, fillMode: null, fillReason: 'Bu adimda dijital doldurulabilir PDF sablonu yok' };
+  }
+  try {
+    const fullPath = resolveTemplateFilePath({ fileName: doc.templateFileName });
+    const check = isPdfFillable(doc.code, fs.readFileSync(fullPath), doc.templateOriginalName);
+    return { fillable: check.fillable, fillMode: check.mode || null, fillReason: check.reason || '' };
+  } catch {
+    return { fillable: false, fillMode: null, fillReason: 'Sablon dosyasi okunamadi' };
+  }
+}
+
+async function attachFillability(steps, docs) {
+  for (const step of steps) {
+    const info = await templateFillInfo(docs.find((d) => d.code === step.code));
+    step.fillable = info.fillable;
+    step.fillMode = info.fillMode;
+    step.fillReason = info.fillReason;
+  }
+  return steps;
+}
+
+// ---- Dijital ortam bilgileriyle PDF doldurma ----
+export async function getDigitalFormData(applicationId, code, requester) {
+  const step = DOCUMENT_STEP_MAP[code];
+  if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
+  const app = await assertCanAccessApplication(applicationId, requester);
+  const docs = await ensureDocuments(applicationId);
+  const doc = docs.find((d) => d.code === code);
+  const info = await templateFillInfo(doc);
+  const values = buildDigitalValues(app, doc.formData || {});
+  return {
+    code,
+    title: step.title,
+    step: step.step,
+    ...info,
+    fields: describeDigitalFields(values),
+    values,
+    daysPerWeek: app.daysPerWeek,
+  };
+}
+
+export async function saveDigitalFormData(applicationId, code, payload, requester) {
+  const step = DOCUMENT_STEP_MAP[code];
+  if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
+  const app = await assertCanAccessApplication(applicationId, requester);
+  if (requester.role !== 'student' || app.userId?._id?.toString() !== requester.id) {
+    throw new AppError('Belge bilgilerini sadece basvuru sahibi ogrenci duzenleyebilir', 403, 'FORBIDDEN');
+  }
+  const docs = await ensureDocuments(applicationId);
+  const { steps } = computeFlowState(docs);
+  const state = steps.find((s) => s.code === code);
+  if (state.status === DOCUMENT_STATUS.APPROVED) throw new AppError('Bu belge zaten onaylanmis', 400, 'ALREADY_APPROVED');
+  const blocking = steps.filter((s) => s.step < step.step && s.required).find((s) => s.status !== DOCUMENT_STATUS.APPROVED);
+  if (blocking) throw new AppError(`Once "${blocking.title}" adimini tamamlayiniz`, 400, 'STEP_LOCKED');
+
+  const doc = docs.find((d) => d.code === code);
+  const fieldMap = Object.fromEntries(PDF_FORM_FIELDS.map((f) => [f.key, f.max]));
+  const clean = {};
+  for (const key of PDF_FORM_FIELD_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(payload, key)) {
+      const val = payload[key];
+      if (val !== null && val !== undefined) clean[key] = String(val).trim().slice(0, fieldMap[key]);
+    }
+  }
+  doc.formData = { ...(doc.formData || {}), ...clean };
+  await doc.save();
+  return getDigitalFormData(applicationId, code, requester);
+}
+
+export async function generateFilledPdf(applicationId, code, requester) {
+  const step = DOCUMENT_STEP_MAP[code];
+  if (!step || code === 'final_decision') throw new AppError('Gecersiz belge adimi', 400, 'INVALID_STEP_CODE');
+  const app = await assertCanAccessApplication(applicationId, requester);
+  const docs = await ensureDocuments(applicationId);
+  const doc = docs.find((d) => d.code === code);
+  const info = await templateFillInfo(doc);
+  if (!info.fillable) throw new AppError(info.fillReason || 'Bu sablon dijital doldurulamaz', 400, 'PDF_FILL_UNSUPPORTED');
+
+  const fullPath = resolveTemplateFilePath({ fileName: doc.templateFileName });
+  const buffer = fs.readFileSync(fullPath);
+  const values = buildDigitalValues(app, doc.formData || {});
+  const filled = await fillPdfTemplate({
+    code,
+    buffer,
+    originalName: doc.templateOriginalName,
+    values,
+    daysPerWeek: app.daysPerWeek,
+  });
+  return { buffer: filled, originalName: `doldurulmus-${code}.pdf` };
 }
 
 // ---- Imzali PDF yukleme (ogrenci) ----

@@ -22,6 +22,9 @@ const applicationDocumentSchema = new mongoose.Schema(
     templateFileName: { type: String, default: '' },
     templateOriginalName: { type: String, default: '' },
 
+    // Dijital ortamdan otomatik doldurulan PDF icin ogrencinin ekleyip duzelttigi alanlar
+    formData: { type: mongoose.Schema.Types.Mixed, default: {} },
+
     // Ogrenci/isyeri tarafindan yuklenen imzali PDF
     signedFile: { type: String, default: '' },
     signedOriginalName: { type: String, default: '' },
